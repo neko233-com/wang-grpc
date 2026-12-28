@@ -26,4 +26,28 @@ wang test --native tests/Grpc.test.wang
 - `tests/resources/frames.hex`: frame fixtures loaded via `io.read_all`; `tests/Resources.test.wang` validates manifest and frames
 - Helpers: `ContentType()`, `TimeoutHeader(ms)`
 
-Validation is protocol-level: frame/HPACK codecs, wire helpers and the HTTP/2 connection/flow-control state machine are implemented; TCP/TLS socket I/O remains outside this library's scope.
+The bounded h2c TCP path is implemented; TLS remains outside scope.
+
+## Bounded h2c unary result contract
+
+`H2cUnaryCall` now returns `Ok = true` only after HTTP 200, an explicit
+terminal `grpc-status: 0`, END_STREAM, and exactly one complete uncompressed
+gRPC message. `MessageHex` retains the full five-byte-prefixed frame for
+compatibility. Nonzero gRPC status returns `Ok = false`, `Error = "grpc_error"`,
+and the original numeric status (0–16) plus grpc-message. Invalid or absent
+status uses -1; malformed results never return a partial message as success.
+`Transport.ValidateUnaryResponse` allows deterministic validation of a
+collected status and body without a socket.
+
+The transport bounds received HTTP/2 frames to the local maximum, request
+DATA to the peer frame/window limit, and a response envelope to 65,535 bytes.
+It accounts for connection and stream receive windows and emits WINDOW_UPDATE
+for consumed DATA. Unsupported continuation, padding, priority and server
+push fail explicitly. This remains a sequential prior-knowledge h2c unary
+client, not a general HTTP/2 or gRPC implementation. No TLS, compression,
+streaming, deadlines, cross-header-block HPACK state guarantee, or complete
+metadata/content-type validation is claimed. Underlying Net I/O errors can
+still trap; the caller is responsible for timeout policy.
+
+Local Wang 1.0.9 macOS arm64: 13/13 VM tests and 13/13 native tests
+(8 existing + 5 new, including loopback valid and missing-status results).

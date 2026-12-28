@@ -21,18 +21,21 @@ pub fn EncodeFrame(payloadHex: string, compressed: bool) -> string {
 
 pub fn DecodeFrame(hex: string, bytePos: int32) -> Frame {
     let total: int32 = (hex.Len() / 2) as int32;
-    if (bytePos < 0 || bytePos + 5 > total) {
+    if (hex.Len() % 2 != 0 || bytePos < 0 || bytePos > total - 5) {
         return new Frame { Ok: false, Error: "truncated_header", Compressed: false, Payload: "", Next: bytePos };
     }
-    let flag: int64 = bytes.ByteAt(hex, bytePos);
+    if (!bytes.IsHex(bytes.SliceBytes(hex, bytePos as int64, 5))) { return new Frame { Ok: false, Error: "invalid_hex", Compressed: false, Payload: "", Next: bytePos }; }
+    var flag: int64 = bytes.ByteAt(hex, bytePos);
     if (flag != 0 && flag != 1) {
         return new Frame { Ok: false, Error: "invalid_compressed_flag", Compressed: false, Payload: "", Next: bytePos };
     }
-    let len: int32 = bytes.ReadU32BE(hex, bytePos + 1) as int32;
-    if (len < 0 || bytePos + 5 + len > total) {
+    var wireLen: int64 = bytes.ReadU32BE(hex, bytePos + 1);
+    if (wireLen > (total - bytePos - 5) as int64) {
         return new Frame { Ok: false, Error: "truncated_payload", Compressed: false, Payload: "", Next: bytePos };
     }
-    let payload: string = bytes.SliceBytes(hex, (bytePos + 5) as int64, len as int64);
+    var len = wireLen as int32;
+    var payload: string = bytes.SliceBytes(hex, (bytePos + 5) as int64, wireLen);
+    if (payload != "" && !bytes.IsHex(payload)) { return new Frame { Ok: false, Error: "invalid_hex", Compressed: false, Payload: "", Next: bytePos }; }
     return new Frame { Ok: true, Error: "", Compressed: flag == 1, Payload: payload, Next: bytePos + 5 + len };
 }
 

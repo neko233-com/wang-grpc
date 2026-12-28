@@ -25,3 +25,21 @@ wang test --native tests/Grpc.test.wang
 - 辅助：`ContentType()`、`TimeoutHeader(ms)`
 
 边界：已实现协议级帧/HPACK 编解码与线协议辅助；TCP/TLS 传输、连接多路复用与完整 HTTP/2 流控状态机不属于本库范围。
+
+## 有界 h2c 一元结果契约
+
+`H2cUnaryCall` 仅在 HTTP 200、明确终结 `grpc-status: 0`、END_STREAM、
+恰好一个完整未压缩消息时返回 `Ok = true`。兼容旧接口，`MessageHex` 保存完整
+五字节头及正文。远端非零状态返回 `Ok = false`、`Error = "grpc_error"`、
+原始状态码（0–16）和 grpc-message。缺失或非法状态使用 -1；畸形结果不会假装成功。
+`Transport.ValidateUnaryResponse` 提供无需 socket 的确定性结果校验。
+
+接收 HTTP/2 帧受本地上限约束，发送 DATA 受对端帧长/窗口约束，响应帧总长
+限制为 65,535 字节。接收 DATA 统计连接和流窗口并发送 WINDOW_UPDATE。
+不支持的 continuation、padding、priority 和 server push 明确拒绝。
+仍为顺序 h2c 一元客户端，不宣称 TLS、压缩、流式调用、deadline、
+跨头部块 HPACK 状态或完整 metadata/content-type 校验。Net I/O 错误可能 trap，
+调用者需负责超时策略。
+
+Wang 1.0.9（macOS arm64）VM 及 Native 各 13/13（原有 8 + 新增 5），
+包含合法及缺失终结状态的本地环回测试。
