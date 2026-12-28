@@ -24,7 +24,7 @@ wang test --native tests/Grpc.test.wang
 - `tests/resources/frames.hex`：帧测试资源，通过 `io.read_all` 加载；`tests/Resources.test.wang` 校验清单与帧
 - 辅助：`ContentType()`、`TimeoutHeader(ms)`
 
-边界：已实现协议级帧/HPACK 编解码与线协议辅助；TCP/TLS 传输、连接多路复用与完整 HTTP/2 流控状态机不属于本库范围。
+边界：已实现协议级帧/HPACK 编解码、线协议辅助和有界 h2c TCP 一元传输；TLS、多路复用及完整 HTTP/2 实现不属于本库范围。
 
 ## 有界 h2c 一元结果契约
 
