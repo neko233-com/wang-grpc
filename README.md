@@ -90,3 +90,26 @@ Four new VM/native focused cases and three affected previous flow/h2c cases
 each pass; signed limits, multi-stream atomicity, repeated invalid SETTINGS,
 actual loopback no-ACK rejection and valid ACK. Strict package and new
 consumer checks pass. No full HTTP/2, real service, TLS or cross-platform claim.
+
+### Checked bounded HPACK decode
+
+`HpackDecode` validates ASCII hex once and decodes into a byte window; the
+block-local trie avoids repeated per-bit full-table searches. Prefix integers
+reject truncated/overflow/overlong continuations. Strings have typed internal
+results, not sentinel text; `HpackHuffmanDecodeChecked(hex, maxOutputBytes)`
+exposes explicit success/error for UTF-8 Huffman text, rejecting EOS symbols,
+invalid terminal padding and output overflow. The compatibility string-only
+Huffman helper returns empty on failure and must not be used for validation.
+
+Limits: 64 KiB encoded block, 64 KiB decoded header list (including name/value
+byte lengths + 32 bytes per field), 256 fields, dynamic table ≤4,096 bytes and
+at most two ordered size updates before fields. Invalid dynamic indexes,
+malformed field names/control characters and invalid UTF-8 fail without
+publishing partial headers. This is a conservative UTF-8 HTTP/2 field subset;
+dynamic state is block-local, not a complete connection-scoped HPACK
+implementation. No runtime or cross-block compression guarantee.
+
+Four new VM/native cases each (VM targeted across runs), plus affected prior
+RFC HPACK vectors and h2c mock regressions 5/5 each. Actual malformed local
+h2c block closes without partial response. Strict package and new consumer
+checks passed. No real gRPC server, TLS, streaming or full HTTP/2 signoff.

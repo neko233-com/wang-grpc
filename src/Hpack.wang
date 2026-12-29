@@ -2,6 +2,7 @@
 // Pure Wang implementation over hex byte windows.
 
 import bytes;
+import utf8;
 
 pub class HpackHeader {
     Name: string;
@@ -226,40 +227,104 @@ pub fn HuffmanEncode(text: string) -> string {
     return out;
 }
 
-pub fn HuffmanDecode(hex: string) -> string {
-    const codes: List<int64> = ParseCsvInts(HuffmanCodesText());
-    const lens: List<int64> = ParseCsvInts(HuffmanLengthsText());
-    const n: int32 = hex.Len() / 2;
-    const out: List<int32> = List.New();
-    var cur: int64 = 0;
-    var len: int32 = 0;
-    var i: int32 = 0;
-    while (i < n) {
-        const byteVal: int64 = bytes.ByteAt(hex, i as int64);
-        var b: int32 = 7;
-        while (b >= 0) {
-            const bit: int64 = (byteVal / Pow2(b)) % 2;
-            cur = cur * 2 + bit;
-            len += 1;
-            var sym: int32 = -1;
-            var j: int32 = 0;
-            while (j < 257) {
-                if (lens.Get(j) as int32 == len && codes.Get(j) == cur) { sym = j; break; }
-                j += 1;
+// One trie per decode block, based on the exact RFC static code table.
+// An internal node cannot be confused with an EOS byte or empty string.
+class HuffmanNode {
+    Zero:int32;
+    One:int32;
+    Symbol:int32;
+}
+fn NewHuffmanTrie() -> List<HuffmanNode> {
+    const codes=ParseCsvInts(HuffmanCodesText());
+    const lens=ParseCsvInts(HuffmanLengthsText());
+    const nodes: List<HuffmanNode> = List.New();
+    nodes.Push(new HuffmanNode { Zero:-1, One:-1, Symbol:-1 });
+    for sym in 0..257 {
+        var index:int32=0;
+        var bitIndex=(lens.Get(sym) as int32)-1;
+        const code=codes.Get(sym);
+        while (bitIndex>=0) {
+            const bit=(code/Pow2(bitIndex))%2;
+            const node=nodes.Get(index);
+            var next=node.Zero;
+            if (bit==1) { next=node.One; }
+            if (next<0) {
+                next=nodes.Len();
+                nodes.Push(new HuffmanNode { Zero:-1, One:-1, Symbol:-1 });
+                if (bit==0) { node.Zero=next; } else { node.One=next; }
             }
-            if (sym >= 0) {
-                if (sym < 256) { out.Push(sym); }
-                cur = 0;
-                len = 0;
-            }
-            b -= 1;
+            index=next;
+            bitIndex-=1;
         }
-        i += 1;
+        nodes.Get(index).Symbol=sym;
     }
-    const bs: bytes = Bytes.New(out.Len());
-    var k: int32 = 0;
-    while (k < out.Len()) { bs[k] = out.Get(k); k += 1; }
-    return bs.AsString();
+    return nodes;
+}
+pub class HuffmanText {
+    Ok:bool;
+    Error:string;
+    Value:string;
+}
+fn HuffmanFailure(code:string) -> HuffmanText {
+    return new HuffmanText { Ok:false, Error:code, Value:"" };
+}
+fn DecodeHuffman(encoded:bytes, trie:List<HuffmanNode>, maxOutput:int32) -> HuffmanText {
+    if (maxOutput<0 || maxOutput>65536 || encoded.Len()>65536) {
+        return HuffmanFailure("invalid_huffman_input");
+    }
+    const n=encoded.Len();
+    // Shortest HPACK code is five bits, so two output bytes per encoded
+    // byte is a safe allocation ceiling before the independent cap.
+    const bound=Math.Imin(maxOutput,n*2) as int32;
+    const data=Bytes.New(bound);
+    var written:int32=0;
+    var index:int32=0;
+    var pending:int32=0;
+    var onlyOnes=true;
+    for i in 0..n {
+        const value=encoded[i] as int64;
+        var bitIndex:int32=7;
+        while (bitIndex>=0) {
+            const bit=(value/Pow2(bitIndex))%2;
+            const node=trie.Get(index);
+            if (bit==0) { index=node.Zero; onlyOnes=false; } else { index=node.One; }
+            pending+=1;
+            if (index<0) { return HuffmanFailure("invalid_huffman_code"); }
+            const sym=trie.Get(index).Symbol;
+            if (sym>=0) {
+                if (sym==256) { return HuffmanFailure("huffman_eos"); }
+                if (written>=bound) { return HuffmanFailure("huffman_output_limit"); }
+                data[written]=sym; written+=1;
+                index=0; pending=0; onlyOnes=true;
+            }
+            bitIndex-=1;
+        }
+    }
+    if (index!=0 && (pending>7 || !onlyOnes)) { return HuffmanFailure("invalid_huffman_padding"); }
+    const result=data.Slice(0,written);
+    if (!utf8.valid(result)) { return HuffmanFailure("invalid_huffman_utf8"); }
+    return new HuffmanText { Ok:true, Error:"", Value:result.AsString() };
+}
+// Hex admission is a linear ASCII byte scan before one owned byte decode.
+// Do not repeatedly index a large UTF-8 string as a hex byte window.
+fn ValidHexBlock(hex:string) -> bool {
+    const raw=hex.AsBytes();
+    if (raw.Len()%2!=0 || raw.Len()>131072) { return false; }
+    for i in 0..raw.Len() {
+        const c=raw[i];
+        if (!((c>=48 && c<=57) || (c>=65 && c<=70) || (c>=97 && c<=102))) { return false; }
+    }
+    return true;
+}
+pub fn HuffmanDecodeChecked(hex:string,maxOutputBytes:int32) -> HuffmanText {
+    if (!ValidHexBlock(hex) || maxOutputBytes<0 || maxOutputBytes>65536) { return HuffmanFailure("invalid_huffman_input"); }
+    return DecodeHuffman(Crypto.HexDecodeBytes(hex),NewHuffmanTrie(),maxOutputBytes);
+}
+// Compatibility string wrapper: empty result can be valid or failure.
+// The header decoder always uses the checked result above.
+pub fn HuffmanDecode(hex: string) -> string {
+    const result=HuffmanDecodeChecked(hex,65536);
+    return result.Value;
 }
 
 fn EncodeInt(value: int64, prefixBits: int32, firstMask: int64) -> string {
@@ -286,123 +351,163 @@ pub fn EncodeString(value: string) -> string {
 }
 
 class IntRead {
+    Ok:bool;
     Value:int64;
     Tail:int32;
 }
-fn ReadInt(hex: string, pos: int32, prefixBits: int32) -> IntRead {
-    const n: int32 = hex.Len() / 2;
-    if (pos >= n) { return new IntRead { Value:0, Tail:n }; }
-    const first: int64 = bytes.ByteAt(hex, pos as int64);
-    const limit: int64 = Pow2(prefixBits) - 1;
-    const low: int64 = first % Pow2(prefixBits);
-    if (low < limit) { return new IntRead { Value:low, Tail:pos+1 }; }
-    var value: int64 = low;
-    var shift: int32 = 0;
-    var p: int32 = pos + 1;
-    while (p < n) {
-        const b: int64 = bytes.ByteAt(hex, p as int64);
-        value += (b % 128) * Pow2(shift);
-        p += 1;
-        if (b < 128) { break; }
-        shift += 7;
-    }
-    return new IntRead { Value:value, Tail:p };
-}
-
-fn DecodeStringAt(hex: string, pos: int32) -> HpackHeader {
-    const n: int32 = hex.Len() / 2;
-    if (pos >= n) { return new HpackHeader { Name: "", Value: "__ERR__" }; }
-    const first: int64 = bytes.ByteAt(hex, pos as int64);
-    const huffman: bool = first >= 128;
-    const tail = ReadInt(hex,pos,7);
-    const ln: int32 = tail.Value as int32;
-    const start: int32 = tail.Tail;
-    if (start + ln > n) { return new HpackHeader { Name: "", Value: "__ERR__" }; }
-    const raw: string = bytes.SliceBytes(hex, start as int64, ln as int64);
-    if (huffman) { return new HpackHeader { Name: "", Value: HuffmanDecode(raw) }; }
-    var bs: bytes = Bytes.New(ln);
-    var i: int32 = 0;
-    while (i < ln) { bs[i] = bytes.ByteAt(raw, i as int64) as int32; i += 1; }
-    return new HpackHeader { Name: "", Value: bs.AsString() };
-}
-
-fn TableSize(name: string, value: string) -> int32 {
-    return name.Len() + value.Len() + 32;
-}
-
-pub fn DecodeHeaders(hex: string) -> HpackResult {
-    const out: List<HpackHeader> = List.New();
-    const dt: DynTable = new DynTable { Headers: List.New(), Size: 0, MaxSize: 4096 };
-    const n: int32 = hex.Len() / 2;
-    var pos: int32 = 0;
-    while (pos < n) {
-        const b: int64 = bytes.ByteAt(hex, pos as int64);
-        if (b >= 128) {
-            const tail = ReadInt(hex,pos,7);
-            const idx: int32 = tail.Value as int32;
-            pos = tail.Tail;
-            if (idx <= 0) { return new HpackResult { Ok: false, Error: "bad_index", Headers: out }; }
-            if (idx <= 61) {
-                out.Push(new HpackHeader { Name: StaticName(idx), Value: StaticValue(idx) });
-            } else {
-                const h: HpackHeader = dt.At(idx - 62);
-                if (h.Name == "" && h.Value == "") { return new HpackResult { Ok: false, Error: "bad_dynamic_index", Headers: out }; }
-                out.Push(h);
-            }
-        } else if (b >= 64) {
-            const tail = ReadInt(hex,pos,6);
-            const idx: int32 = tail.Value as int32;
-            pos = tail.Tail;
-            var name: string = "";
-            if (idx > 0) {
-                if (idx <= 61) { name = StaticName(idx); }
-                else { name = dt.At(idx - 62).Name; }
-            } else {
-                const sn: HpackHeader = DecodeStringAt(hex, pos);
-                if (sn.Value == "__ERR__") { return new HpackResult { Ok: false, Error: "bad_name_string", Headers: out }; }
-                name = sn.Value;
-                const tmp = ReadInt(hex,pos,7);
-                const sl: int32 = tmp.Value as int32;
-                pos = tmp.Tail + sl;
-            }
-            const sv: HpackHeader = DecodeStringAt(hex, pos);
-            if (sv.Value == "__ERR__") { return new HpackResult { Ok: false, Error: "bad_value_string", Headers: out }; }
-            const tv = ReadInt(hex,pos,7);
-            const vl: int32 = tv.Value as int32;
-            pos = tv.Tail + vl;
-            out.Push(new HpackHeader { Name: name, Value: sv.Value });
-            dt.Add(name, sv.Value);
-        } else if (b >= 32) {
-            const tail = ReadInt(hex,pos,5);
-            const sz: int32 = tail.Value as int32;
-            pos = tail.Tail;
-            dt.MaxSize = sz;
-            dt.Evict();
-        } else {
-            const tail = ReadInt(hex,pos,4);
-            const idx: int32 = tail.Value as int32;
-            pos = tail.Tail;
-            var name: string = "";
-            if (idx > 0) {
-                if (idx <= 61) { name = StaticName(idx); }
-                else { name = dt.At(idx - 62).Name; }
-            } else {
-                const sn: HpackHeader = DecodeStringAt(hex, pos);
-                if (sn.Value == "__ERR__") { return new HpackResult { Ok: false, Error: "bad_name_string", Headers: out }; }
-                name = sn.Value;
-                const tmp = ReadInt(hex,pos,7);
-                const sl: int32 = tmp.Value as int32;
-                pos = tmp.Tail + sl;
-            }
-            const sv: HpackHeader = DecodeStringAt(hex, pos);
-            if (sv.Value == "__ERR__") { return new HpackResult { Ok: false, Error: "bad_value_string", Headers: out }; }
-            const tv = ReadInt(hex,pos,7);
-            const vl: int32 = tv.Value as int32;
-            pos = tv.Tail + vl;
-            out.Push(new HpackHeader { Name: name, Value: sv.Value });
+fn IntFailure() -> IntRead { return new IntRead { Ok:false, Value:0, Tail:0 }; }
+fn ReadInt(encoded:bytes, pos:int32, prefixBits:int32) -> IntRead {
+    const n=encoded.Len();
+    if (pos<0 || pos>=n || prefixBits<1 || prefixBits>7) { return IntFailure(); }
+    const limit=Pow2(prefixBits)-1;
+    const low=(encoded[pos] as int64)%Pow2(prefixBits);
+    if (low<limit) { return new IntRead { Ok:true, Value:low, Tail:pos+1 }; }
+    var value=low;
+    var scale:int64=1;
+    var p=pos+1;
+    var extra:int32=0;
+    while (p<n && extra<5) {
+        const b=encoded[p] as int64;
+        const digit=b%128;
+        if (digit>(2147483647-value)/scale) { return IntFailure(); }
+        value+=digit*scale; p+=1;
+        if (b<128) {
+            if (extra>0 && digit==0) { return IntFailure(); }
+            return new IntRead { Ok:true, Value:value, Tail:p };
         }
+        scale*=128; extra+=1;
     }
-    return new HpackResult { Ok: true, Error: "", Headers: out };
+    return IntFailure();
+}
+
+class StringRead {
+    Ok:bool;
+    Value:string;
+    Tail:int32;
+}
+fn StringFailure() -> StringRead { return new StringRead { Ok:false, Value:"", Tail:0 }; }
+fn DecodeStringAt(encoded:bytes,pos:int32,trie:List<HuffmanNode>) -> StringRead {
+    const n=encoded.Len();
+    const length=ReadInt(encoded,pos,7);
+    if (!length.Ok || length.Value>65536 || length.Value>(n-length.Tail) as int64) { return StringFailure(); }
+    const ln=length.Value as int32;
+    const next=length.Tail+ln;
+    const data=encoded.Slice(length.Tail,next);
+    if (encoded[pos]>=128) {
+        const decoded=DecodeHuffman(data,trie,65536);
+        if (!decoded.Ok) { return StringFailure(); }
+        return new StringRead { Ok:true, Value:decoded.Value, Tail:next };
+    }
+    if (!utf8.valid(data)) { return StringFailure(); }
+    return new StringRead { Ok:true, Value:data.AsString(), Tail:next };
+}
+
+fn TableSize(name:string,value:string) -> int32 {
+    return name.AsBytes().Len()+value.AsBytes().Len()+32;
+}
+fn HeaderFailure(code:string) -> HpackResult {
+    return new HpackResult { Ok:false, Error:code, Headers:List.New() };
+}
+fn HeaderNameValid(name:string) -> bool {
+    const raw=name.AsBytes();
+    if (raw.Len()==0) { return false; }
+    var i:int32=0;
+    if (raw[0]==58) { i=1; }
+    if (i==raw.Len()) { return false; }
+    while (i<raw.Len()) {
+        const c=raw[i];
+        if (!((c>=97 && c<=122) || (c>=48 && c<=57) || c==33 || c==35 || c==36 || c==37 || c==38 || c==39 || c==42 || c==43 || c==45 || c==46 || c==94 || c==95 || c==96 || c==124 || c==126)) { return false; }
+        i+=1;
+    }
+    return true;
+}
+fn HeaderValueValid(value:string) -> bool {
+    const raw=value.AsBytes();
+    for i in 0..raw.Len() {
+        const c=raw[i];
+        if ((c<32 && c!=9) || c==127) { return false; }
+    }
+    return true;
+}
+fn StaticHeaders() -> List<HpackHeader> {
+    const rows=SplitLineList(StaticTableText(),"\n");
+    const headers:List<HpackHeader> = List.New();
+    for i in 0..rows.Len() {
+        const line=rows.Get(i);
+        const split=line.IndexOf("|");
+        headers.Push(new HpackHeader { Name:line.Substr(0,split), Value:line.Substr(split+1,line.Len()-split-1) });
+    }
+    return headers;
+}
+fn HeaderAt(dt:DynTable,statics:List<HpackHeader>,index:int32) -> HpackHeader {
+    if (index>0 && index<=61) {
+        const header=statics.Get(index-1);
+        return new HpackHeader { Name:header.Name, Value:header.Value };
+    }
+    if (index>61) { return dt.At(index-62); }
+    return new HpackHeader { Name:"", Value:"" };
+}
+
+pub fn DecodeHeaders(hex:string) -> HpackResult {
+    if (!ValidHexBlock(hex)) { return HeaderFailure("invalid_header_block"); }
+    const encoded=Crypto.HexDecodeBytes(hex);
+    const out: List<HpackHeader> = List.New();
+    const dt=new DynTable { Headers:List.New(), Size:0, MaxSize:4096 };
+    const trie=NewHuffmanTrie();
+    const statics=StaticHeaders();
+    const n=encoded.Len();
+    var pos:int32=0;
+    var listBytes:int32=0;
+    var sizeUpdates:int32=0;
+    var previousSize:int32=-1;
+    while (pos<n) {
+        const b=encoded[pos] as int64;
+        if (b>=32 && b<64) {
+            if (out.Len()!=0 || sizeUpdates>=2) { return HeaderFailure("invalid_table_update_order"); }
+            const size=ReadInt(encoded,pos,5);
+            if (!size.Ok || size.Value>4096 || size.Value<(previousSize as int64)) { return HeaderFailure("invalid_table_size"); }
+            dt.MaxSize=size.Value as int32;
+            dt.Evict();
+            previousSize=dt.MaxSize; sizeUpdates+=1; pos=size.Tail;
+            continue;
+        }
+        if (out.Len()>=256) { return HeaderFailure("header_count_limit"); }
+        var name="";
+        var value="";
+        var addDynamic=false;
+        if (b>=128) {
+            const index=ReadInt(encoded,pos,7);
+            if (!index.Ok || index.Value==0) { return HeaderFailure("bad_index"); }
+            pos=index.Tail;
+            const header=HeaderAt(dt,statics,index.Value as int32);
+            if (header.Name=="") { return HeaderFailure("bad_dynamic_index"); }
+            name=header.Name; value=header.Value;
+        } else {
+            var prefix:int32=4;
+            if (b>=64) { prefix=6; addDynamic=true; }
+            const index=ReadInt(encoded,pos,prefix);
+            if (!index.Ok) { return HeaderFailure("bad_name_index"); }
+            pos=index.Tail;
+            if (index.Value>0) {
+                name=HeaderAt(dt,statics,index.Value as int32).Name;
+                if (name=="") { return HeaderFailure("bad_dynamic_index"); }
+            } else {
+                const decodedName=DecodeStringAt(encoded,pos,trie);
+                if (!decodedName.Ok) { return HeaderFailure("bad_name_string"); }
+                name=decodedName.Value; pos=decodedName.Tail;
+            }
+            const decodedValue=DecodeStringAt(encoded,pos,trie);
+            if (!decodedValue.Ok) { return HeaderFailure("bad_value_string"); }
+            value=decodedValue.Value; pos=decodedValue.Tail;
+        }
+        if (!HeaderNameValid(name) || !HeaderValueValid(value)) { return HeaderFailure("invalid_header_field"); }
+        const size=TableSize(name,value);
+        if (size>65536-listBytes) { return HeaderFailure("header_list_limit"); }
+        listBytes+=size;
+        out.Push(new HpackHeader { Name:name, Value:value });
+        if (addDynamic) { dt.Add(name,value); }
+    }
+    return new HpackResult { Ok:true, Error:"", Headers:out };
 }
 
 pub fn EncodeHeaders(headers: List<HpackHeader>, useHuffman: bool) -> string {

@@ -321,6 +321,10 @@ pub fn HpackEncode(headers: List<HpackHeader>, useHuffman: bool) -> string {
     return hpack.EncodeHeaders(hs, useHuffman);
 }
 
+pub fn HpackHuffmanDecodeChecked(hex:string,maxOutputBytes:int32) -> hpack.HuffmanText {
+    return hpack.HuffmanDecodeChecked(hex,maxOutputBytes);
+}
+
 pub fn HpackDecode(hex: string) -> HpackResult {
     const r = hpack.DecodeHeaders(hex);
     const hs: List<HpackHeader> = List.New();
