@@ -1,0 +1,44 @@
+import "../src/lib.wang" as grpc;
+
+class Wire implements grpc.TrustedH2Wire {
+    private data:bytes;
+    private pos:int32;
+    private writes:int32;
+    private closed:bool;
+    fn Ready()->bool{return !self.closed;}
+    fn Error()->string{return "mock_closed";}
+    fn ReadExact(count:int32,deadline:int64)->bytes{
+        if(self.closed||Time.NowUs()>=deadline||count<0||count>self.data.Len()-self.pos){return Bytes.New(0);}
+        const out=self.data.Slice(self.pos,self.pos+count);self.pos+=count;return out;
+    }
+    fn WriteAll(data:bytes,deadline:int64)->bool{
+        if(self.closed||Time.NowUs()>=deadline){return false;}
+        const hex=Crypto.HexEncode(data);
+        if(self.writes==0){Assert(hex.StartsWith("505249202a20485454502f322e300d0a0d0a534d0d0a0d0a"));}
+        else if(self.writes==1){AssertEq(hex,"000000040100000000");}
+        else if(self.writes==2){
+            const frame=grpc.Http2DecodeFrame(hex,0);Assert(frame.Ok&&frame.FrameType==1&&frame.StreamId==1);
+            const fields=grpc.HpackDecode(frame.Payload);Assert(fields.Ok);
+            var scheme="";var authority="";var path="";
+            for i in 0..fields.Headers.Len(){const field=fields.Headers.Get(i);if(field.Name==":scheme"){scheme=field.Value;}if(field.Name==":authority"){authority=field.Value;}if(field.Name==":path"){path=field.Value;}}
+            AssertEq(scheme,"https");AssertEq(authority,"fixture.example:443");AssertEq(path,"/test.Echo/Get");
+        }
+        self.writes+=1;return true;
+    }
+    fn Close(){self.closed=true;}
+}
+class Factory implements grpc.TrustedH2WireFactory {
+    fn Open(deadline:int64)->grpc.TrustedH2Wire{
+        const response=grpc.Http2SettingsFrame([],false)+grpc.Http2EncodeFrame(1,4,1,grpc.HpackEncode(grpc.GrpcResponseHeaders("application/grpc"),false))+grpc.Http2EncodeFrame(0,0,1,"0000000002aabb")+grpc.Http2EncodeFrame(1,5,1,grpc.HpackEncode(grpc.GrpcTrailerHeaders(0,""),false));
+        return new Wire{data:Crypto.HexDecodeBytes(response),pos:0,writes:0,closed:false};
+    }
+}
+@Test
+fn FreshWireFixedAuthorityAndScheme(){
+    const factory:grpc.TrustedH2WireFactory=new Factory{};
+    const client=grpc.NewH2OnTrustedWire(factory,"fixture.example:443",1000,Time.NowUs()+1000000);
+    Assert(client.Connected());
+    const invalid=client.UnaryCall("/bad?target","");Assert(!invalid.Ok&&!invalid.UnknownOutcome&&client.Connected());
+    const result=client.UnaryCall("/test.Echo/Get","");Assert(result.Ok&&!result.UnknownOutcome);AssertEq(result.MessageHex,"0000000002aabb");
+    client.Close();client.Close();Assert(!client.Connected());
+}

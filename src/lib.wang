@@ -368,6 +368,51 @@ pub fn Http2ActiveStreamCount(c: h2conn.Connection) -> int32 { return h2conn.Act
 
 import "Transport.wang" as h2transport;
 
+// Trusted caller-owned byte wire, not proof of TLS or remote identity.
+// Only an independently verified optional provider may claim verified HTTPS.
+pub interface TrustedH2Wire {
+    fn Ready()->bool;
+    fn ReadExact(count:int32,deadline:int64)->bytes;
+    fn WriteAll(data:bytes,deadline:int64)->bool;
+    fn Error()->string;
+    fn Close();
+}
+pub interface TrustedH2WireFactory { fn Open(deadline:int64)->TrustedH2Wire; }
+class RootWireBridge implements h2transport.Wire {
+    private readonly wire:TrustedH2Wire;
+    fn Ready()->bool{return self.wire.Ready();}
+    fn ReadExact(count:int32,deadline:int64)->bytes{return self.wire.ReadExact(count,deadline);}
+    fn WriteAll(data:bytes,deadline:int64)->bool{return self.wire.WriteAll(data,deadline);}
+    fn Error()->string{return self.wire.Error();}
+    fn Close(){self.wire.Close();}
+}
+class RootWireFactory implements h2transport.WireFactory {
+    private readonly factory:TrustedH2WireFactory;
+    fn Open(deadline:int64)->h2transport.Wire{
+        const wire=self.factory.Open(deadline);
+        return new RootWireBridge{wire:wire};
+    }
+}
+// Operation-only framed H2 client on an externally supplied fresh wire.
+// This type deliberately does not certify remote identity or expose the wire.
+pub class TrustedH2Connection {
+    private readonly engine:h2transport.Transport;
+    private readonly authority:string;
+    pub fn Connected()->bool{return self.engine.Connected;}
+    pub fn Error()->string{return self.engine.LastError;}
+    pub fn Close(){h2transport.Close(self.engine);}
+    pub fn UnaryCall(path:string,payloadHex:string)->h2transport.CallResult{return h2transport.UnaryCall(self.engine,path,self.authority,payloadHex);}
+    pub fn ServerStreamCollect(path:string,payloadHex:string,maxMessages:int32,maxMessageBytes:int32,maxEnvelopeBytes:int32)->h2transport.ServerStreamResult{
+        return h2transport.ServerStreamCollect(self.engine,path,self.authority,payloadHex,maxMessages,maxMessageBytes,maxEnvelopeBytes);
+    }
+}
+pub fn NewH2OnTrustedWire(factory:TrustedH2WireFactory,authority:string,timeoutMs:int32,deadline:int64)->TrustedH2Connection{
+    const bridge:h2transport.WireFactory=new RootWireFactory{factory:factory};
+    const engine=h2transport.NewTrustedWire(bridge,authority,timeoutMs,deadline);
+    return new TrustedH2Connection{engine:engine,authority:authority};
+}
+
+
 pub fn NewH2cClient(addr: string) -> h2transport.Transport { return h2transport.NewClient(addr); }
 pub fn NewH2cClientBounded(addr:string,timeoutMs:int32) -> h2transport.Transport { return h2transport.NewClientBounded(addr,timeoutMs); }
 pub fn H2cClose(t: h2transport.Transport) -> void { h2transport.Close(t); }

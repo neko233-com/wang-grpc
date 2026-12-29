@@ -90,3 +90,5 @@ TLS、流式或完整 HTTP/2。
 这不是实时逐条流式回调、双向/客户端流、多路并发、完整 HTTP/2、跨块 HPACK 或 TLS。冻结 Wang 1.0.10 Mac arm64 SHA256 b0f1664c7dc80e63d75d9bc056843f7ec85a7c25c75868f59c0381fcb2a8baed：严格包和调用者、新纯测试 VM/native 各2/2、旧受影响各5+3+1、独立 Python 真实本地 TCP HTTP/2 对端17模式 VM/native 各通过。使用 WANG_GATE_COMPILER=wang python3 -B integration/RunServerStreamPeer.py。未连接真实 gRPC 服务或跨平台/吞吐量验收。
 
 新精确公共同锁冷安装：`integration/RunInstalledStreamPeer.sh`，grpc633e4e0 + bytes44e15f7 v3 锁，禁用 Git 后普通项目严格检查、嵌套安装测试列表和 VM/native 各1/1；独立 TCP 完整/空/错误流 VM/native 各3/3，通过且锁未变化。不是远程真实服务器/TLS 验收。
+
+`TrustedH2WireFactory.Open` 在绝对截止时间内返回全新独立所有权 wire；帧引擎仅借用工厂而不保留，`NewH2OnTrustedWire` 仅公开操作式连接、私有帧引擎和固定 HTTPS scheme/authority、独立读取缓冲。该调用者自带 wire 边界不证明 TLS 或身份，不允许把它说成 verified。原明确 h2c 本地 API 保留，复用原 unary/有限流/流控/终止 trailer；未知关闭、不重放。单 owner 同步截止时间，非并发取消。新定向纯1/1及直接相邻10/10各 VM/native stock0。真实 verified TLS 为独立子包。

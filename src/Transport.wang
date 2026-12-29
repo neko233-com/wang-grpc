@@ -5,6 +5,62 @@ import bytes;
 import "Hpack.wang" as hpack;
 import "Connection.wang" as h2conn;
 
+// Exact caller-owned I/O boundary. No transport here can assert TLS trust;
+// the optional secure child verifies its own provider before passing the wire.
+pub interface Wire {
+    fn Ready()->bool;
+    fn ReadExact(count:int32,deadline:int64)->bytes;
+    fn WriteAll(data:bytes,deadline:int64)->bool;
+    fn Error()->string;
+    fn Close();
+}
+pub interface WireFactory { fn Open(deadline:int64)->Wire; }
+class TcpWire implements Wire {
+    private socket:int64;
+    private readonly poll:bytes;
+    private error:string;
+    fn Ready()->bool{return self.socket>0;}
+    fn Error()->string{return self.error;}
+    fn Wait(interest:int32,deadline:int64)->bool{
+        self.poll[8]=interest;
+        while(Time.NowUs()<deadline){
+            const left=deadline-Time.NowUs();if(left<=0){break;}
+            const ready=Net.TcpPoll(self.poll,0,1,Math.Imin(1000,(left+999)/1000) as int32);
+            if(ready<0){self.error="poll_failed";return false;}
+            if(ready>0){
+                const mask=self.poll[12];
+                if(mask>=4&&mask%(interest*2)<interest){self.error="connection_closed";return false;}
+                if(Time.NowUs()<deadline){return true;}break;
+            }
+        }
+        self.error="timeout";return false;
+    }
+    fn ReadExact(count:int32,deadline:int64)->bytes{
+        if(count<0||count>16777215){self.error="invalid_read_size";return Bytes.New(0);}
+        const data=Bytes.New(count);var offset:int32=0;
+        while(offset<count&&Time.NowUs()<deadline){
+            const got=Net.TryTcpRecvInto(self.socket,data,offset,count-offset);
+            if(got==-1){if(!self.Wait(1,deadline)){return Bytes.New(0);}continue;}
+            if(got<=0){self.error="connection_closed";return Bytes.New(0);}
+            offset+=got as int32;
+        }
+        if(offset!=count){self.error="timeout";return Bytes.New(0);}
+        return data;
+    }
+    fn WriteAll(data:bytes,deadline:int64)->bool{
+        var offset:int32=0;
+        while(offset<data.Len()&&Time.NowUs()<deadline){
+            const got=Net.TryTcpSendWindow(self.socket,data,offset,data.Len()-offset);
+            if(got==-1){if(!self.Wait(2,deadline)){return false;}continue;}
+            if(got<=0){self.error="send_failed";return false;}
+            offset+=got as int32;
+        }
+        if(offset!=data.Len()){self.error="timeout";return false;}
+        return true;
+    }
+    fn Close(){if(self.socket>0){Net.Close(self.socket);self.socket=-1;}}
+}
+
 pub class Transport {
     Sock: int64;
     Conn: h2conn.Connection;
@@ -14,48 +70,24 @@ pub class Transport {
     Poll: bytes;
     LastError: string;
     DispatchAttempted: bool;
+    private readonly wire:Wire;
+    private readonly scheme:string;
+    private readonly boundAuthority:string;
 
     fn WithinDeadline() -> bool {
         if (Time.NowUs() < self.DeadlineUs) { return true; }
         self.LastError = "timeout"; return false;
     }
-    fn WaitReady(interest: int32) -> bool {
-        self.Poll[8] = interest;
-        while (self.WithinDeadline()) {
-            var left = self.DeadlineUs - Time.NowUs();
-            if (left <= 0) { break; }
-            var ready = Net.TcpPoll(self.Poll, 0, 1, Math.Imin(1000, (left+999)/1000) as int32);
-            if (ready < 0) { self.LastError = "poll_failed"; return false; }
-            if (ready > 0) {
-                var mask = self.Poll[12];
-                if (mask >= 4 && mask%(interest*2)<interest) { self.LastError = "connection_closed"; return false; }
-                return self.WithinDeadline();
-            }
-        }
-        self.LastError = "timeout"; return false;
+    fn ReadExact(count:int32)->ReadBlock{
+        if(!self.WithinDeadline()){return new ReadBlock{Ok:false,Data:Bytes.New(0)};}
+        const data=self.wire.ReadExact(count,self.DeadlineUs);
+        if(data.Len()!=count){self.LastError=self.wire.Error();if(self.LastError==""){self.LastError="connection_closed";}return new ReadBlock{Ok:false,Data:Bytes.New(0)};}
+        return new ReadBlock{Ok:true,Data:data};
     }
-    fn ReadExact(count: int32) -> ReadBlock {
-        var data=Bytes.New(count);
-        var offset:int32=0;
-        while (offset<count) {
-            if (!self.WithinDeadline()) { return new ReadBlock { Ok:false, Data:data }; }
-            var got=Net.TryTcpRecvInto(self.Sock,data,offset,count-offset);
-            if (got == -1) { if (!self.WaitReady(1)) { return new ReadBlock { Ok:false, Data:data }; } continue; }
-            if (got<=0) { self.LastError="connection_closed"; return new ReadBlock { Ok:false, Data:data }; }
-            offset+=got as int32;
-        }
-        return new ReadBlock { Ok:true, Data:data };
-    }
-    fn SendHex(hex: string) -> bool {
-        var data=Crypto.HexDecodeBytes(hex);
-        var offset:int32=0;
-        while (offset<data.Len()) {
-            if (!self.WithinDeadline()) { return false; }
-            var got=Net.TryTcpSendWindow(self.Sock,data,offset,data.Len()-offset);
-            if (got == -1) { if (!self.WaitReady(2)) { return false; } continue; }
-            if (got<=0) { self.LastError="send_failed"; return false; }
-            offset+=got as int32;
-        }
+    fn SendHex(hex:string)->bool{
+        if(!self.WithinDeadline()){return false;}
+        const data=Crypto.HexDecodeBytes(hex);
+        if(!self.wire.WriteAll(data,self.DeadlineUs)){self.LastError=self.wire.Error();if(self.LastError==""){self.LastError="send_failed";}return false;}
         return true;
     }
     fn ReadFrame() -> Frame {
@@ -71,13 +103,21 @@ pub class Transport {
         return new Frame { Ok:true, Error:"", Type:kind, Flags:flags, StreamId:sid, Payload:Crypto.HexEncode(body.Data) };
     }
 
+    fn HandshakeExisting(){
+    if(!self.SendHex(Preface()+EncodeH2Frame(4,0,0,""))){self.Close();return;}
+    const f=self.ReadFrame();
+    if(!f.Ok){self.Close();return;}
+    if(f.Type!=4||f.StreamId!=0||f.Flags%2==1||self.ApplySettings(f.Payload)!=""){self.LastError="invalid_server_settings";self.Close();return;}
+    if(!self.SendHex(EncodeH2Frame(4,1,0,""))){self.Close();}
+}
+
     fn ApplySettings(payloadHex: string) -> string {
         return ApplyPeerSettingsPayload(self.Conn,payloadHex);
     }
 
     fn Close() -> void {
         if (self.Connected) {
-            Net.Close(self.Sock);
+            self.wire.Close();
             self.Connected = false;
         }
     }
@@ -109,13 +149,13 @@ pub class Transport {
         self.DeadlineUs=Time.NowUs()+(self.TimeoutMs as int64)*1000;
         if (!ValidStreamLimits(maxMessages,maxMessageBytes,maxEnvelopeBytes)) { return StreamFail("invalid_response_limits",-1,"",""); }
         if (path.Len()>4096 || authority.Len()>1024 || payloadHex.Len()>131060) { return StreamFail("request_limit",-1,"",""); }
-        if (!ValidRequestTarget(path,authority)) { return StreamFail("invalid_request_target",-1,"",""); }
+        if (!ValidRequestTarget(path,authority)||(self.boundAuthority!=""&&authority!=self.boundAuthority)) { return StreamFail("invalid_request_target",-1,"",""); }
         if (payloadHex.Len()%2!=0 || (payloadHex!="" && !validHex(payloadHex))) { return StreamFail("invalid_request_hex",-1,"",""); }
         var sid = h2conn.OpenStream(self.Conn);
         if (sid < 0) { return StreamFail("stream_unavailable", -1, "", ""); }
         var hs: List<hpack.HpackHeader> = List.New();
         hs.Push(new hpack.HpackHeader { Name: ":method", Value: "POST" });
-        hs.Push(new hpack.HpackHeader { Name: ":scheme", Value: "http" });
+        hs.Push(new hpack.HpackHeader { Name: ":scheme", Value: self.scheme });
         hs.Push(new hpack.HpackHeader { Name: ":path", Value: path });
         hs.Push(new hpack.HpackHeader { Name: ":authority", Value: authority });
         hs.Push(new hpack.HpackHeader { Name: "content-type", Value: "application/grpc" });
@@ -380,20 +420,28 @@ pub fn NewClientBounded(addr:string,timeoutMs:int32) -> Transport {
     return Handshake(socket,timeoutMs,deadline);
 }
 fn FailedTransport(error:string) -> Transport {
-    return new Transport { Sock:-1, Conn:h2conn.NewConnection(), Connected:false, TimeoutMs:0, DeadlineUs:0, Poll:Bytes.New(0), LastError:error, DispatchAttempted:false };
+    const empty:Wire=new TcpWire { socket:-1,poll:Bytes.New(0),error:error };
+    return new Transport { Sock:-1, Conn:h2conn.NewConnection(), Connected:false, TimeoutMs:0, DeadlineUs:0, Poll:Bytes.New(0), LastError:error, DispatchAttempted:false, wire:empty,scheme:"http",boundAuthority:"" };
 }
 fn Handshake(socket:int64,timeoutMs:int32,deadline:int64) -> Transport {
-    var t=new Transport { Sock:socket, Conn:h2conn.NewConnection(), Connected:true, TimeoutMs:timeoutMs, DeadlineUs:deadline, Poll:Bytes.New(16), LastError:"", DispatchAttempted:false };
-    var handle=socket;
-    for i in 0..8 { t.Poll[i]=(handle%256) as int32; handle=handle/256; }
+    const poll=Bytes.New(16);var handle=socket;
+    for i in 0..8 { poll[i]=(handle%256) as int32;handle=handle/256; }
     Net.TcpSetNonblocking(socket,true);
-    if (!t.SendHex(Preface()+EncodeH2Frame(4,0,0,""))) { t.Close(); return t; }
-    const f=t.ReadFrame();
-    // The first server frame must be non-ACK SETTINGS (RFC 9113 3.4).
-    if (!f.Ok) { t.Close(); return t; }
-    if (f.Type!=4 || f.StreamId!=0 || f.Flags%2==1 || t.ApplySettings(f.Payload)!="") { t.LastError="invalid_server_settings"; t.Close(); return t; }
-    if (!t.SendHex(EncodeH2Frame(4,1,0,""))) { t.Close(); }
-    return t;
+    const wire:Wire=new TcpWire { socket:socket,poll:poll,error:"" };
+    const t=new Transport{Sock:socket,Conn:h2conn.NewConnection(),Connected:true,TimeoutMs:timeoutMs,DeadlineUs:deadline,Poll:poll,LastError:"",DispatchAttempted:false,wire:wire,scheme:"http",boundAuthority:""};
+    t.HandshakeExisting();return t;
+}
+// Explicit trusted factory is borrowed only during open; it must produce a
+// fresh independently owned wire. This framing layer cannot assert TLS trust.
+pub fn NewTrustedWire(factory:WireFactory,authority:string,timeoutMs:int32,deadline:int64)->Transport{
+    const now=Time.NowUs();
+    if(timeoutMs<1||timeoutMs>60000||deadline<=now||deadline-now>60000000||!ValidRequestTarget("/service/method",authority)){
+        return FailedTransport("invalid_wire_admission");
+    }
+    const wire=factory.Open(deadline);
+    if(!wire.Ready()){const reason=wire.Error();wire.Close();return FailedTransport(reason);}
+    const t=new Transport{Sock:-1,Conn:h2conn.NewConnection(),Connected:true,TimeoutMs:timeoutMs,DeadlineUs:deadline,Poll:Bytes.New(0),LastError:"",DispatchAttempted:false,wire:wire,scheme:"https",boundAuthority:authority};
+    t.HandshakeExisting();return t;
 }
 
 pub fn Close(t: Transport) -> void {
