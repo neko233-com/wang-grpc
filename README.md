@@ -70,3 +70,23 @@ all three fixture consumer checks, 13 VM and 13 native cases passed on current
 macOS, including RFC HPACK vectors, flow state, malformed frames and actual
 local h2c mock with valid/missing trailers. No real gRPC server, TLS, full
 HTTP/2, general streaming, Linux or production acceptance.
+
+### Checked flow-control and SETTINGS
+
+Window arithmetic widens to signed int64 before validating signed int32
+bounds. Rejecting an invalid stream or connection window operation leaves
+all flow windows unchanged; initial-window SETTINGS first validates every
+open stream, including negative windows, then applies. Incoming server
+SETTINGS validates full payload shape, stream zero and ACK body, each
+supported entry (including repeated intermediate initial-window values),
+rejects server ENABLE_PUSH and unrepresentable/invalid frame values, and
+only commits final supported settings when all are valid. Invalid handshake
+settings close without an ACK; invalid in-call settings abort. Unknown
+setting IDs are ignored; this remains the limited unary h2c implementation.
+New stream IDs stop at the 31-bit maximum; local receive window starts at
+the default independent of the remaining connection window.
+
+Four new VM/native focused cases and three affected previous flow/h2c cases
+each pass; signed limits, multi-stream atomicity, repeated invalid SETTINGS,
+actual loopback no-ACK rejection and valid ACK. Strict package and new
+consumer checks pass. No full HTTP/2, real service, TLS or cross-platform claim.

@@ -1,0 +1,143 @@
+import "../src/lib.wang" as grpc;
+import "../src/Transport.wang" as transport;
+
+@Test
+fn WindowOverflowAndRejectedReceiveAreAtomic() {
+    const conn=grpc.NewHttp2Connection();
+    const sid=grpc.Http2OpenStream(conn);
+    const stream=conn.Streams.Get(0);
+    AssertEq(grpc.Http2ApplyWindowUpdate(conn,0,2147418112),"");
+    AssertEq(conn.SendWindow,2147483647);
+    AssertEq(grpc.Http2ApplyWindowUpdate(conn,0,1),"window_overflow");
+    AssertEq(conn.SendWindow,2147483647);
+    AssertEq(grpc.Http2ApplyWindowUpdate(conn,sid,2147418112),"");
+    AssertEq(grpc.Http2ApplyWindowUpdate(conn,sid,1),"window_overflow");
+    AssertEq(stream.SendWindow,2147483647);
+    AssertEq(grpc.Http2ReplenishRecv(conn,0,2147418112),"");
+    AssertEq(grpc.Http2ReplenishRecv(conn,0,1),"window_overflow");
+    AssertEq(conn.RecvWindow,2147483647);
+    AssertEq(grpc.Http2ReplenishRecv(conn,sid,2147418112),"");
+    AssertEq(grpc.Http2ReplenishRecv(conn,sid,1),"window_overflow");
+    AssertEq(stream.RecvWindow,2147483647);
+    AssertEq(grpc.Http2ConsumeRecv(conn,999,1),"unknown_stream");
+    AssertEq(conn.RecvWindow,2147483647);
+    stream.RecvWindow=1;
+    AssertEq(grpc.Http2ConsumeRecv(conn,sid,2),"stream_flow_control_violation");
+    AssertEq(conn.RecvWindow,2147483647);
+    AssertEq(stream.RecvWindow,1);
+    AssertEq(grpc.Http2ConsumeRecv(conn,sid,1),"");
+    AssertEq(conn.RecvWindow,2147483646);
+    AssertEq(stream.RecvWindow,0);
+    AssertEq(grpc.Http2CloseStream(conn,sid),"");
+    AssertEq(grpc.Http2ConsumeRecv(conn,sid,1),"stream_not_open");
+    AssertEq(conn.RecvWindow,2147483646);
+}
+
+@Test
+fn SettingsBatchValidatesAllStreamsAndAllEntriesBeforeCommit() {
+    const conn=grpc.NewHttp2Connection();
+    const a=grpc.Http2OpenStream(conn);
+    const b=grpc.Http2OpenStream(conn);
+    AssertEq(grpc.Http2ApplyWindowUpdate(conn,b,2147418112),"");
+    const first=conn.Streams.Get(0);
+    const second=conn.Streams.Get(1);
+    AssertEq(grpc.Http2ApplyPeerInitialWindow(conn,65536),"window_overflow");
+    AssertEq(conn.InitialPeerWindow,65535);
+    AssertEq(first.SendWindow,65535);
+    AssertEq(second.SendWindow,2147483647);
+    // A valid decrease followed by invalid frame size: no partial effects.
+    AssertEq(transport.ApplyPeerSettingsPayload(conn,"000400000064000500000001"),"invalid_max_frame_size");
+    AssertEq(first.SendWindow,65535);
+    AssertEq(second.SendWindow,2147483647);
+    AssertEq(conn.PeerMaxFrameSize,16384);
+    // An overflowing intermediate value followed by old value is still invalid.
+    AssertEq(transport.ApplyPeerSettingsPayload(conn,"00040001000000040000ffff"),"window_overflow");
+    AssertEq(second.SendWindow,2147483647);
+    AssertEq(transport.ApplyPeerSettingsPayload(conn,"0004ffffffff"),"invalid_initial_window");
+    AssertEq(transport.ApplyPeerSettingsPayload(conn,"000200000001"),"invalid_enable_push");
+    AssertEq(transport.ApplyPeerSettingsPayload(conn,"000400"),"invalid_settings");
+    AssertEq(transport.ApplyPeerSettingsPayload(conn,"000400000064000500008000"),"");
+    AssertEq(conn.InitialPeerWindow,100);
+    AssertEq(conn.PeerMaxFrameSize,32768);
+    AssertEq(first.SendWindow,100);
+    AssertEq(second.SendWindow,2147418212);
+    // SETTINGS can legitimately make a stream send window negative.
+    AssertEq(grpc.Http2GrantSend(conn,a,100),100);
+    AssertEq(grpc.Http2ApplyPeerInitialWindow(conn,0),"");
+    AssertEq(first.SendWindow,-100);
+    AssertEq(grpc.Http2ApplyWindowUpdate(conn,a,100),"");
+    AssertEq(first.SendWindow,0);
+    AssertEq(grpc.Http2ApplyPeerInitialWindow(conn,100),"");
+    first.SendWindow=-2147483648;
+    const prior=second.SendWindow;
+    AssertEq(grpc.Http2ApplyPeerInitialWindow(conn,99),"window_overflow");
+    AssertEq(conn.InitialPeerWindow,100);
+    AssertEq(first.SendWindow,-2147483648);
+    AssertEq(second.SendWindow,prior);
+}
+
+@Test
+fn StreamIdExhaustionDoesNotWrapAndReceiveWindowIsIndependent() {
+    const conn=grpc.NewHttp2Connection();
+    AssertEq(grpc.Http2ConsumeRecv(conn,0,100),"");
+    conn.NextStreamId=2147483647;
+    const sid=grpc.Http2OpenStream(conn);
+    AssertEq(sid,2147483647);
+    AssertEq(conn.Streams.Get(0).RecvWindow,65535);
+    AssertEq(conn.RecvWindow,65435);
+    AssertEq(grpc.Http2OpenStream(conn),-1);
+    AssertEq(conn.Streams.Len(),1);
+}
+
+fn SettingsPeer(address:Channel<string>,result:Channel<string>,mode:int32) {
+    const listener=Net.TcpListen("127.0.0.1:0");
+    Net.TcpSetNonblocking(listener,true);
+    address.Send(Net.LocalAddr(listener));
+    const deadline=Time.NowUs()+2000000;
+    var socket=Net.TcpAccept(listener);
+    while (socket==-1 && Time.NowUs()<deadline) { Time.SleepMs(1); socket=Net.TcpAccept(listener); }
+    if (socket<=0) { Net.Close(listener); result.Send("accept_failed"); return; }
+    Net.TcpSetNonblocking(socket,false);
+    Net.SetTimeout(socket,2000);
+    var preface="";
+    while (preface.Len()<66) {
+        const part=Net.TcpRecvHex(socket,(66-preface.Len())/2);
+        if (part=="") { break; } preface+=part;
+    }
+    var frame="";
+    if (mode==0) { frame=grpc.Http2EncodeFrame(4,0,0,"000400000064000500000001"); }
+    else if (mode==1) { frame=grpc.Http2EncodeFrame(4,1,0,"000400000064"); }
+    else if (mode==2) { frame=grpc.Http2EncodeFrame(4,0,1,"000400000064"); }
+    else if (mode==3) { frame=grpc.Http2EncodeFrame(4,0,0,"000200000001"); }
+    else { frame=grpc.Http2EncodeFrame(4,0,0,"000400000064000500008000"); }
+    Net.TcpSendHex(socket,frame);
+    var ack="";
+    while (ack.Len()<18) {
+        const part=Net.TcpRecvHex(socket,(18-ack.Len())/2);
+        if (part=="") { break; } ack+=part;
+    }
+    Net.Close(socket); Net.Close(listener); result.Send(ack);
+}
+
+@Test
+fn InvalidPeerSettingsCloseWithoutAckOrPartialWindow() {
+    for mode in [0,1,2,3,4] {
+        const address:Channel<string> = Channel.Create(1);
+        const result:Channel<string> = Channel.Create(1);
+        wang func SettingsPeer(address,result,mode);
+        const target=address.Receive();
+        const client=grpc.NewH2cClient(target);
+        if (mode<4) {
+            Assert(!client.Connected);
+            AssertEq(client.Conn.InitialPeerWindow,65535);
+            AssertEq(client.Conn.PeerMaxFrameSize,16384);
+            AssertEq(result.Receive(),"");
+        } else {
+            Assert(client.Connected);
+            AssertEq(client.Conn.InitialPeerWindow,100);
+            AssertEq(client.Conn.PeerMaxFrameSize,32768);
+            AssertEq(result.Receive(),"000000040100000000");
+        }
+        grpc.H2cClose(client);
+    }
+}

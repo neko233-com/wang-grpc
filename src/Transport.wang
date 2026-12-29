@@ -29,21 +29,14 @@ pub class Transport {
         }
         const ftype: int32 = bytes.ByteAt(self.Buffer, 3) as int32;
         const flags: int32 = bytes.ByteAt(self.Buffer, 4) as int32;
-        const sid: int32 = bytes.ReadU32BE(self.Buffer, 5) as int32;
+        const sid: int32 = (bytes.ReadU32BE(self.Buffer, 5)%2147483648) as int32;
         const payload: string = bytes.SliceBytes(self.Buffer, 9, len as int64);
         self.Buffer = bytes.SliceBytes(self.Buffer, (9 + len) as int64, (self.Buffer.Len() / 2 - 9 - len) as int64);
         return new Frame { Ok: true, Error: "", Type: ftype, Flags: flags, StreamId: sid, Payload: payload };
     }
 
-    fn ApplySettings(payloadHex: string) -> void {
-        var pos: int32 = 0;
-        while (pos + 6 <= payloadHex.Len() / 2) {
-            const id: int32 = bytes.ReadU16BE(payloadHex, pos) as int32;
-            const value: int32 = bytes.ReadU32BE(payloadHex, pos + 2) as int32;
-            if (id == 4) { h2conn.ApplyPeerInitialWindow(self.Conn, value); }
-            if (id == 5) { h2conn.SetPeerMaxFrameSize(self.Conn, value); }
-            pos += 6;
-        }
+    fn ApplySettings(payloadHex: string) -> string {
+        return ApplyPeerSettingsPayload(self.Conn,payloadHex);
     }
 
     fn Close() -> void {
@@ -96,9 +89,9 @@ pub class Transport {
             var f = self.ReadFrame();
             if (!f.Ok) { return self.Abort(sid, f.Error); }
             if (f.Type == 4) {
+                if (f.StreamId!=0 || (f.Flags%2==1 && f.Payload!="")) { return self.Abort(sid,"invalid_settings"); }
                 if (f.Flags % 2 == 0) {
-                    if (f.StreamId != 0 || f.Payload.Len() % 12 != 0) { return self.Abort(sid, "invalid_settings"); }
-                    self.ApplySettings(f.Payload);
+                    if (self.ApplySettings(f.Payload)!="") { return self.Abort(sid, "invalid_settings"); }
                     Net.TcpSendHex(self.Sock, EncodeH2Frame(4, 1, 0, ""));
                 }
             } else if (f.Type == 6) {
@@ -185,6 +178,32 @@ fn EncodeH2Frame(frameType: int32, flags: int32, streamId: int32, payloadHex: st
 
 fn Preface() -> string { return "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a"; }
 
+// Incoming server SETTINGS: check every entry, then atomically publish the
+// flow-control fields supported by this bounded h2c subset. Unknown IDs are
+// ignored; SETTINGS_ENABLE_PUSH is not valid from a server.
+pub fn ApplyPeerSettingsPayload(conn:h2conn.Connection,payloadHex:string) -> string {
+    if (payloadHex.Len()%12!=0 || payloadHex.Len()>32768 || (payloadHex!="" && !bytes.IsHex(payloadHex))) { return "invalid_settings"; }
+    var window=conn.InitialPeerWindow;
+    var maxFrame=conn.PeerMaxFrameSize;
+    var pos:int32=0;
+    while (pos<payloadHex.Len()/2) {
+        const id=bytes.ReadU16BE(payloadHex,pos as int64);
+        const value=bytes.ReadU32BE(payloadHex,(pos+2) as int64);
+        if (id==2) { return "invalid_enable_push"; }
+        if (id==4) {
+            const error=h2conn.ValidatePeerInitialWindow(conn,value);
+            if (error!="") { return error; }
+            window=value as int32;
+        }
+        if (id==5) {
+            if (value<16384 || value>16777215) { return "invalid_max_frame_size"; }
+            maxFrame=value as int32;
+        }
+        pos+=6;
+    }
+    return h2conn.ApplyPeerSettings(conn,window,maxFrame);
+}
+
 // Complete the HTTP/2 handshake over a freshly connected TCP socket.
 pub fn NewClient(addr: string) -> Transport {
     const sock: int64 = Net.TcpConnect(addr);
@@ -199,8 +218,9 @@ pub fn NewClient(addr: string) -> Transport {
         const f = t.ReadFrame();
         if (!f.Ok) { Close(t); return t; }
         if (f.Type == 4) {
+            if (f.StreamId!=0 || (f.Flags%2==1 && f.Payload!="")) { Close(t); return t; }
             if (f.Flags % 2 == 0) {
-                t.ApplySettings(f.Payload);
+                if (t.ApplySettings(f.Payload)!="") { Close(t); return t; }
                 Net.TcpSendHex(sock, EncodeH2Frame(4, 1, 0, ""));
                 gotSettings = true;
             }
