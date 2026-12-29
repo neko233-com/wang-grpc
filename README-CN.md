@@ -88,3 +88,5 @@ TLS、流式或完整 HTTP/2。
 新接口返回有序独立 `List<bytes>`，允许零或多条完整未压缩消息，调用方上限 1–128 条、单条 0–256KiB、总 gRPC 信封 5 字节–1MiB，另有 HTTP/2 控制/帧开销 128KiB、4096 帧及原 1–60000ms 整次截止时间。任意 DATA/信封分片、空值、NUL/非 UTF8 bytes 可精确保留；只在完整 HTTP200/grpc-status0 才发布消息。非零终端为已知错误、消息空；截断/超限/非法/发送后失败 UnknownOutcome=true、关闭且不返回部分消息，不自动重放。
 
 这不是实时逐条流式回调、双向/客户端流、多路并发、完整 HTTP/2、跨块 HPACK 或 TLS。冻结 Wang 1.0.10 Mac arm64 SHA256 b0f1664c7dc80e63d75d9bc056843f7ec85a7c25c75868f59c0381fcb2a8baed：严格包和调用者、新纯测试 VM/native 各2/2、旧受影响各5+3+1、独立 Python 真实本地 TCP HTTP/2 对端17模式 VM/native 各通过。使用 WANG_GATE_COMPILER=wang python3 -B integration/RunServerStreamPeer.py。未连接真实 gRPC 服务或跨平台/吞吐量验收。
+
+新精确公共同锁冷安装：`integration/RunInstalledStreamPeer.sh`，grpc633e4e0 + bytes44e15f7 v3 锁，禁用 Git 后普通项目严格检查、嵌套安装测试列表和 VM/native 各1/1；独立 TCP 完整/空/错误流 VM/native 各3/3，通过且锁未变化。不是远程真实服务器/TLS 验收。

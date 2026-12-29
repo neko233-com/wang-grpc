@@ -171,3 +171,5 @@ missing status, compression, size/count/total/truncation, wrong stream, timeout,
 invalid-before-dispatch and no replay). Run `WANG_GATE_COMPILER=wang python3 -B
 integration/RunServerStreamPeer.py`. No real gRPC server/TLS/full HTTP2,
 platform/performance acceptance.
+
+Exact cold public installed stream API proof: `WANG_GATE_COMPILER=wang bash integration/RunInstalledStreamPeer.sh 633e4e06690e13e099afebbba1db41763ce478a3` acquires reviewed grpc+bytes44e15f7 roots into fresh temporary WANG_HOME, exact v3 lock SHA256 `d078ed1f67dbaed527ae94adb638bb348740a83a9ac87b3b732513b32bf1e17d`. Wang1.0.10 compiler b0f1664c strict7 modules/205 functions/25 structs, Git disabled afterward, nested installed `wang test` list JSON1/1 plus VM/native1/1, independent ordinary installed app TCP fragmented/empty/error modes VM/native3/3 each. Lock unchanged, own scratch cleaned; source-only initial 17-mode proof remains separate. No real remote/TLS claim.
