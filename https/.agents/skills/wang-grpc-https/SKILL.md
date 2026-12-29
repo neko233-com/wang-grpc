@@ -7,7 +7,7 @@ description: Optional verified native TLS1.3 exact h2 ALPN bounded unary and fin
 - Explicit trust `ConnectVerified`: numeric IPv4:port and independent certificate name, copied DER, one bounded admission deadline. Exact h2 ALPN, no fallback to h2c/HTTP1 or untrusted TLS. No client auth/bearer/mTLS.
 - Private engine/transport; fixed HTTPS scheme/authority. UnaryCall and ServerStreamCollect reuse checked root framing/flow/status/envelopes, finite list only after terminal status, no arbitrary wire.
 - Sequential one owner, absolute deadline per operation, unknown closes and never replays, explicit Close idempotent. RST_STREAM/GOAWAY/malformed/timeout fail closed. No full multiplex/stream sender/concurrent cancellation guarantee.
-- Exact same root/member source and bytes44e15f7, stock0 Git-only source custody and no external archive/toolchain. Source preflight strict10/352/46, static link and private engine guard; actual native cold acceptance pending. No real provider or other platform claim.
+- Exact same root/member source and bytes44e15f7, stock0 Git-only source custody and no external archive/toolchain. Source preflight strict10/352/46, static link and private engine guard; Actual official native stock0 exact cold three-row lock4cb5770a unchanged, source922d493+bytes44e15f7, independent TLS/H2 synthetic20/20 on Linux amd64 target guest AArch64 Kiri, compiler f7ccb924, child empty PATH. Wrong CA/name/ALPN no app, status/reset/limits/timeout no replay. See exact README hashes. No real provider or other platform claim.
 <!-- wang-cwang-policy:v2 -->
 ## Native dependency policy
 

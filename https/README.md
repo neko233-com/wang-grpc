@@ -38,10 +38,35 @@ private fresh TLS factory and does not accept arbitrary wire/provider.
 Exact bytes dependency `44e15f7b388dbb69010033fe22d0ef0464b548de`; child
 and root share same reviewed gRPC source in a three-row application v3 lock.
 Source preflight strict10/352/46, stock0 amd64 static crosslink and external
-private engine rejection. Actual exact cold installed native gate pending.
+private engine rejection. Actual exact cold installed native gate below.
 
 `scripts/RunNativeGate.sh` requires reviewed compiler and exact public child
 commit; defaults stock0, refuses external archives, independent reviewed
 prebuilt peer or explicit offline Go maintainer peer. No live provider,
 cluster or user credentials. Go/OpenSSL/Docker only independent test tools,
 not application dependencies.
+
+## Actual official stock0 installed native gate
+
+Exact root/HTTPS source `922d49325bb5ce0a52fd57564927068aaa896031`, bytes
+`44e15f7b388dbb69010033fe22d0ef0464b548de`, three v3 rows and lock
+SHA256 `4cb5770a2afbb47b3773e4d042fa74fe1674e98ad403c5f518574c944afc8d40`
+unchanged. Frozen Wang1.0.10 SHA256
+`f7ccb9242241c86021b59973947b904c161ef6453d13c1d9850f3309998db9c6`,
+public core8b3b3140, strict10/352/46, Git-only PATH, clean HOME, Git network
+disabled after acquisition, child CWANG0/empty PATH, no external archive
+or C toolchain. Static Linux amd64 ELF SHA256
+`33e4856cba4b04f722d0dfd3049bf8b2bb0f8258aa79930bc1de7994aef96535`,
+independent offline maintainer Go peer SHA256
+`09dd5eb31dff386afe9ef074dd7fae15b294fb4f2f00852f3079137c1bb745af`.
+
+Actual cached Ubuntu24.04 amd64 target guest on AArch64 Kiri, network-none,
+1CPU/256MiB; **20/20** synthetic modes. TLS1.3 exact h2 ALPN, independently
+checked HTTPS scheme/authority/path and binary request, unary and fragmented
+finite stream/empty/known status, malformed duplicate/missing trailer,
+wrong media, reset/GOAWAY/wrong stream, deadline/truncation/message cap,
+wrong CA/name/ALPN/no ALPN before application, wrong initial SETTINGS,
+invalid endpoint/timeout before dial. No automatic replay or reconnect.
+Server-auth only; no real gRPC service, bearer/mTLS, arbitrary streaming,
+multiplex, VM/WBC TLS, other targets or physical x64 performance. Own
+scratch/container removed.

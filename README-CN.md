@@ -93,4 +93,4 @@ TLS、流式或完整 HTTP/2。
 
 `TrustedH2WireFactory.Open` 在绝对截止时间内返回全新独立所有权 wire；帧引擎仅借用工厂而不保留，`NewH2OnTrustedWire` 仅公开操作式连接、私有帧引擎和固定 HTTPS scheme/authority、独立读取缓冲。该调用者自带 wire 边界不证明 TLS 或身份，不允许把它说成 verified。原明确 h2c 本地 API 保留，复用原 unary/有限流/流控/终止 trailer；未知关闭、不重放。单 owner 同步截止时间，非并发取消。新定向纯1/1及直接相邻10/10各 VM/native stock0。真实 verified TLS 为独立子包。
 
-可选 [verified HTTPS 子包](https/README.md) 编译器内置 TLS1.3 精确 h2 ALPN、独立证书名/数字连接端点/DER 信任、私有固定 authority 帧引擎。原 h2c 独立，禁止降级重放，不宣称 bearer/mTLS/完整 gRPC；源码预检通过，实际冷安装原生待验证。
+可选 [verified HTTPS 子包](https/README.md) 编译器内置 TLS1.3 精确 h2 ALPN、独立证书名/数字连接端点/DER 信任、私有固定 authority 帧引擎。原 h2c 独立，禁止降级重放，不宣称 bearer/mTLS/完整 gRPC；源码预检及官方 stock0 冷安装实际独立 TLS/H2 原生20/20通过，v3 三行锁不变，Git-only PATH/获取后禁 Git 网络/子进程空 PATH，AArch64 Kiri 的 amd64 guest，无真实服务、外部 archive/工具链、WBC TLS 或其他平台/物理 x64 性能验收。

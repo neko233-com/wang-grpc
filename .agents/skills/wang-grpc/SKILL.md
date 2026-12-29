@@ -3,14 +3,13 @@ name: wang-grpc
 description: "Use strict gRPC wire framing, HPACK, bounded unary and finite server-stream h2c collection."
 ---
 
-<!-- wang-library-agent-skill:v1 -->
 # wang-grpc
 
 Use the exact package API, not a guessed standard-library equivalent.
 
 - Package: `wang-grpc`, manifest version `0.5.0`, entry `src/lib.wang`.
-- Source revision: `633e4e06690e13e099afebbba1db41763ce478a3` (reviewed source, not a release tag).
-- Catalog source evidence: `633e4e06690e13e099afebbba1db41763ce478a3` (historical proof may differ from the source revision).
+- Source revision: `0ea5243fcd2d136841dbcecc7032ac838c8f2b1d` (reviewed source, not a release tag).
+- Catalog source evidence: `0ea5243fcd2d136841dbcecc7032ac838c8f2b1d` (historical proof may differ from the source revision).
 - Declared dependency aliases: bytes. Preserve a checked lock and the configured shared cache.
 - Read `wang.toml`, `src/lib.wang`, and `README.md` before implementing a consumer; exact signatures and limitations live there. Relative imports are case-sensitive.
 - For a new consumer, the named-ref descriptor is `grpc = { git = "https://github.com/neko233-com/wang-grpc", branch = "main" }` under `[dependencies]`. Verify the resolved commit against the source you reviewed and retain its exact lock. Import with `import grpc;`. Do not silently update an existing lock.
@@ -35,3 +34,5 @@ Use the exact package API, not a guessed standard-library equivalent.
 - Start with `wang check .`; run only the affected existing test group(s): `tests/FlowSafety.test.wang`, `tests/Grpc.test.wang`, `tests/HpackSafety.test.wang`, `tests/Resources.test.wang`, `tests/ServerStream.test.wang`, `tests/TransportDeadline.test.wang`, `tests/UnaryValidation.test.wang`.
 - Example from repo root: `wang test tests/FlowSafety.test.wang --strict -j 1` and `wang test tests/FlowSafety.test.wang --strict --native -j 1`. These are commands, not new verification receipts. Use only the changed test group during development; use explicit synthetic/local service fixtures and remove only owned scratch processes/files.
 - If the checked compiler or dependency rejects older syntax, migrate intentionally with tests; never disable ownership to hide a diagnostic. Do not claim TLS, live service, platform or production acceptance beyond actual evidence.
+
+- Root new `NewH2OnTrustedWire` borrowed fresh factory and private owned framing engine, not TLS/identity certification. Explicit h2c compatibility preserved; targeted mock1/1 + adjacent10/10 each VM/native. Optional verified HTTPS child actual stock0 installed synthetic20/20 exact h2 ALPN and server identity, no downgrade/replay/bearer/mTLS. Read child skill and exact lock/receipt, no real service.
