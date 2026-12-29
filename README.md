@@ -10,7 +10,7 @@ gRPC wire helpers for Wang, built on `wang-bytes`.
 - `MethodPath`, 17 status codes via `StatusName` / `StatusCode`, `IsRetryable`, `HttpStatusForGrpc`
 - HTTP/2 (RFC 7540): `Http2EncodeFrame` / `Http2DecodeFrame` / `Http2DecodeStream`, SETTINGS (`Http2SettingsFrame`, `Http2ParseSettings`), PING, WINDOW_UPDATE, RST_STREAM, GOAWAY, client preface, frame type names
 - HPACK (RFC 7541): full 61-entry static table, RFC Huffman encoder/decoder, integer/string codecs, indexed/literal/incremental-indexing/never-indexed representations, dynamic table with size updates and eviction
-- h2c TCP transport: `NewH2cClient(addr)` (prior-knowledge preface + SETTINGS handshake), `H2cUnaryCall(transport, path, authority, payloadHex)` (HEADERS + DATA + trailers aggregation, SETTINGS/PING/WINDOW_UPDATE handling) and `H2cClose`; verified live on loopback against an HTTP/2 server fixture.
+- h2c TCP transport: `NewH2cClientBounded(addr, timeoutMs)` (recommended numeric IPv4 prior-knowledge preface + SETTINGS handshake) or legacy `NewH2cClient(addr)`, `H2cUnaryCall(transport, path, authority, payloadHex)` (HEADERS + DATA + trailers aggregation, SETTINGS/PING/WINDOW_UPDATE handling) and `H2cClose`; verified live on loopback against an HTTP/2 server fixture.
 - HTTP/2 connection state machine: `NewHttp2Connection`, `Http2OpenStream`, `Http2AcceptPeerStream`, `Http2GrantSend`, `Http2ApplyWindowUpdate`, `Http2ApplyPeerInitialWindow`, `Http2SetPeerMaxFrameSize`, `Http2ConsumeRecv`, `Http2ReplenishRecv`, `Http2ResetStream`, `Http2CloseStream`, `Http2StartGoAway` (per-stream/connection flow-control windows, SETTINGS delta, frame-size caps, stream lifecycle)
 - gRPC-over-HTTP/2: `GrpcRequestHeaders`, `GrpcResponseHeaders`, `GrpcTrailerHeaders`, `Http2GrpcRequestHeadersFrame`, `Http2GrpcMessageFrame`, `HpackEncode` / `HpackDecode`
 
@@ -44,12 +44,13 @@ DATA to the peer frame/window limit, and a response envelope to 65,535 bytes.
 It accounts for connection and stream receive windows and emits WINDOW_UPDATE
 for consumed DATA. Unsupported continuation, padding, priority and server
 push fail explicitly. This remains a sequential prior-knowledge h2c unary
-client, not a general HTTP/2 or gRPC implementation. No TLS, compression,
-streaming, deadlines, cross-header-block HPACK state guarantee, or complete
-metadata/content-type validation is claimed. Underlying Net I/O errors can
-still trap; the caller is responsible for timeout policy.
+client, not a general HTTP/2 or gRPC implementation. No TLS, compression, streaming, cross-header-block HPACK state guarantee, or complete metadata/content-type validation is claimed.
 
-Local Wang 1.0.9 macOS arm64: 13/13 VM tests and 13/13 native tests
+`NewH2cClientBounded("127.0.0.1:50051", 1500)` uses a numeric IPv4 endpoint and a 1–60,000 ms monotonic deadline across dial and handshake, then a fresh deadline per unary operation. Socket I/O uses recoverable nonblocking byte windows and polling; timeout, EOF and send/poll errors close the transport. Inspect `Connected` and `LastError` on construction. Legacy `NewH2cClient` retains blocking DNS-capable dial semantics (which can trap and has no bounded DNS/connect guarantee); subsequent handshake/operation I/O uses 5,000 ms deadlines. Use the bounded constructor for trusted numeric h2c endpoints. The deadline bounds deliberate I/O waiting, not scheduler or CPU pauses.
+
+`CallResult.UnknownOutcome` is false for pre-dispatch validation and validated terminal success or gRPC error. Once request dispatch is attempted, transport or malformed-response failure returns true and closes the connection. No automatic retry or replay occurs; false does not establish an application-level idempotency guarantee. The caller must reconcile unknown outcomes before retrying externally. The first received server frame must be non-ACK SETTINGS. Request path, authority and payload have explicit byte/hex limits in addition to peer frame/window limits.
+
+Earlier local Wang 1.0.9 macOS arm64 baseline: 13/13 VM tests and 13/13 native tests
 (8 existing + 5 new, including loopback valid and missing-status results).
 
 ## Canonical compiler and ownership migration
@@ -113,3 +114,7 @@ Four new VM/native cases each (VM targeted across runs), plus affected prior
 RFC HPACK vectors and h2c mock regressions 5/5 each. Actual malformed local
 h2c block closes without partial response. Strict package and new consumer
 checks passed. No real gRPC server, TLS, streaming or full HTTP/2 signoff.
+
+## Recoverable deadline acceptance
+
+Three focused VM/native local TCP cases cover invalid bounded endpoints, invalid timeout, stalled/closed handshake, pre-dispatch invalid payload, stalled and truncated response, closed no-replay follow-up, and split binary frame success. Strict package and fixture ownership checks pass. These are synthetic h2c peers, not a real gRPC deployment or TLS interoperability test.

@@ -369,5 +369,6 @@ pub fn Http2ActiveStreamCount(c: h2conn.Connection) -> int32 { return h2conn.Act
 import "Transport.wang" as h2transport;
 
 pub fn NewH2cClient(addr: string) -> h2transport.Transport { return h2transport.NewClient(addr); }
+pub fn NewH2cClientBounded(addr:string,timeoutMs:int32) -> h2transport.Transport { return h2transport.NewClientBounded(addr,timeoutMs); }
 pub fn H2cClose(t: h2transport.Transport) -> void { h2transport.Close(t); }
 pub fn H2cUnaryCall(t: h2transport.Transport, path: string, authority: string, payloadHex: string) -> h2transport.CallResult { return h2transport.UnaryCall(t, path, authority, payloadHex); }

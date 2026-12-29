@@ -1,0 +1,108 @@
+import "../src/lib.wang" as grpc;
+
+fn DeadlinePeer(address:Channel<string>,done:Channel<int>,mode:int32) {
+    const listener=Net.TcpListen("127.0.0.1:0");
+    Net.TcpSetNonblocking(listener,true);
+    address.Send(Net.LocalAddr(listener));
+    const deadline=Time.NowUs()+2000000;
+    var socket=Net.TcpAccept(listener);
+    while (socket==-1 && Time.NowUs()<deadline) { Time.SleepMs(1); socket=Net.TcpAccept(listener); }
+    if (socket<=0) { Net.Close(listener); done.Send(0); return; }
+    Net.TcpSetNonblocking(socket,false);
+    Net.SetTimeout(socket,2000);
+    var preface="";
+    while (preface.Len()<66) {
+        const part=Net.TcpRecvHex(socket,(66-preface.Len())/2);
+        if (part=="") { break; } preface+=part;
+    }
+    if (preface.Len()!=66) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+    if (mode==0) { Time.SleepMs(350); Net.Close(socket); Net.Close(listener); done.Send(1); return; }
+    if (mode==1) { Net.Close(socket); Net.Close(listener); done.Send(1); return; }
+    const settings=Crypto.HexDecodeBytes(grpc.Http2SettingsFrame([],false));
+    AssertEq(Net.TryTcpSendWindow(socket,settings,0,4),4);
+    Time.SleepMs(5);
+    AssertEq(Net.TryTcpSendWindow(socket,settings,4,5),5);
+    var input="";
+    var pos:int32=0;
+    var sawData=false;
+    while (!sawData && input.Len()<32768) {
+        const part=Net.TcpRecvHex(socket,4096);
+        if (part=="") { break; }
+        input+=part;
+        while (pos<input.Len()/2) {
+            const frame=grpc.Http2DecodeFrame(input,pos);
+            if (!frame.Ok) { break; }
+            pos=frame.Next;
+            if (frame.FrameType==0 && frame.StreamId==1) { sawData=true; break; }
+        }
+    }
+    if (!sawData) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
+    if (mode==2) { Time.SleepMs(350); }
+    else if (mode==3) { Net.TcpSendHex(socket,"00000501040000000188"); }
+    else {
+        const response=Crypto.HexDecodeBytes(grpc.Http2EncodeFrame(1,4,1,grpc.HpackEncode(grpc.GrpcResponseHeaders(""),false))+grpc.Http2GrpcMessageFrame(1,"aabb",false)+grpc.Http2EncodeFrame(1,5,1,grpc.HpackEncode(grpc.GrpcTrailerHeaders(0,""),false)));
+        AssertEq(Net.TryTcpSendWindow(socket,response,0,2),2);
+        Time.SleepMs(5);
+        AssertEq(Net.TryTcpSendWindow(socket,response,2,response.Len()-2),response.Len()-2);
+        var keepOpen=Net.TcpRecvHex(socket,4096);
+    }
+    Net.Close(socket); Net.Close(listener); done.Send(1);
+}
+
+@Test
+fn BoundedDialRejectsInvalidEndpointAndTimeout() {
+    const invalid=grpc.NewH2cClientBounded("127.0.0.1:1",0);
+    Assert(!invalid.Connected); AssertEq(invalid.LastError,"invalid_timeout");
+    const endpoint=grpc.NewH2cClientBounded("invalid-address",100);
+    Assert(!endpoint.Connected); AssertEq(endpoint.LastError,"connect_failed");
+    const result=grpc.H2cUnaryCall(endpoint,"/test.Echo/Get","local","");
+    Assert(!result.UnknownOutcome);
+    grpc.H2cClose(endpoint);
+}
+
+@Test
+fn BoundedHandshakeTimeoutAndEarlyClose() {
+    for mode in [0,1] {
+        const addr:Channel<string> = Channel.Create(1);
+        const done:Channel<int> = Channel.Create(1);
+        wang func DeadlinePeer(addr,done,mode);
+        const target=addr.Receive();
+        const started=Time.NowUs();
+        const client=grpc.NewH2cClientBounded(target,150);
+        const elapsed=Time.NowUs()-started;
+        AssertEq(done.Receive(),1);
+        Assert(!client.Connected);
+        if (mode==0) { AssertEq(client.LastError,"timeout"); Assert(elapsed>=100000 && elapsed<1000000); }
+        else { AssertEq(client.LastError,"connection_closed"); }
+        grpc.H2cClose(client);
+    }
+}
+
+@Test
+fn BoundedUnaryNeverReplaysUnknownDispatch() {
+    for mode in [2,3,4] {
+        const addr:Channel<string> = Channel.Create(1);
+        const done:Channel<int> = Channel.Create(1);
+        wang func DeadlinePeer(addr,done,mode);
+        const target=addr.Receive();
+        var timeoutMs:int32=150;
+        if (mode==4) { timeoutMs=1500; }
+        const client=grpc.NewH2cClientBounded(target,timeoutMs);
+        Assert(client.Connected);
+        const rejected=grpc.H2cUnaryCall(client,"/test.Echo/Get",target,"zz");
+        Assert(!rejected.Ok && !rejected.UnknownOutcome && client.Connected);
+        const started=Time.NowUs();
+        const result=grpc.H2cUnaryCall(client,"/test.Echo/Get",target,"");
+        const elapsed=Time.NowUs()-started;
+        if (mode==4) { Assert(result.Ok && !result.UnknownOutcome); AssertEq(result.MessageHex,"0000000002aabb"); }
+        else {
+            Assert(!result.Ok && result.UnknownOutcome && !client.Connected);
+            if (mode==2) { AssertEq(result.Error,"timeout"); Assert(elapsed>=100000 && elapsed<1000000); }
+            else { AssertEq(result.Error,"connection_closed"); }
+            const again=grpc.H2cUnaryCall(client,"/test.Echo/Get",target,"");
+            AssertEq(again.Error,"not_connected"); Assert(!again.UnknownOutcome);
+        }
+        grpc.H2cClose(client);
+        AssertEq(done.Receive(),1);
+    }
+}

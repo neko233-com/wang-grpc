@@ -8,31 +8,67 @@ import "Connection.wang" as h2conn;
 pub class Transport {
     Sock: int64;
     Conn: h2conn.Connection;
-    Buffer: string;
     Connected: bool;
+    TimeoutMs: int32;
+    DeadlineUs: int64;
+    Poll: bytes;
+    LastError: string;
+    DispatchAttempted: bool;
 
+    fn WithinDeadline() -> bool {
+        if (Time.NowUs() < self.DeadlineUs) { return true; }
+        self.LastError = "timeout"; return false;
+    }
+    fn WaitReady(interest: int32) -> bool {
+        self.Poll[8] = interest;
+        while (self.WithinDeadline()) {
+            var left = self.DeadlineUs - Time.NowUs();
+            if (left <= 0) { break; }
+            var ready = Net.TcpPoll(self.Poll, 0, 1, Math.Imin(1000, (left+999)/1000) as int32);
+            if (ready < 0) { self.LastError = "poll_failed"; return false; }
+            if (ready > 0) {
+                var mask = self.Poll[12];
+                if (mask >= 4 && mask%(interest*2)<interest) { self.LastError = "connection_closed"; return false; }
+                return self.WithinDeadline();
+            }
+        }
+        self.LastError = "timeout"; return false;
+    }
+    fn ReadExact(count: int32) -> ReadBlock {
+        var data=Bytes.New(count);
+        var offset:int32=0;
+        while (offset<count) {
+            if (!self.WithinDeadline()) { return new ReadBlock { Ok:false, Data:data }; }
+            var got=Net.TryTcpRecvInto(self.Sock,data,offset,count-offset);
+            if (got == -1) { if (!self.WaitReady(1)) { return new ReadBlock { Ok:false, Data:data }; } continue; }
+            if (got<=0) { self.LastError="connection_closed"; return new ReadBlock { Ok:false, Data:data }; }
+            offset+=got as int32;
+        }
+        return new ReadBlock { Ok:true, Data:data };
+    }
+    fn SendHex(hex: string) -> bool {
+        var data=Crypto.HexDecodeBytes(hex);
+        var offset:int32=0;
+        while (offset<data.Len()) {
+            if (!self.WithinDeadline()) { return false; }
+            var got=Net.TryTcpSendWindow(self.Sock,data,offset,data.Len()-offset);
+            if (got == -1) { if (!self.WaitReady(2)) { return false; } continue; }
+            if (got<=0) { self.LastError="send_failed"; return false; }
+            offset+=got as int32;
+        }
+        return true;
+    }
     fn ReadFrame() -> Frame {
-        while (self.Buffer.Len() / 2 < 9) {
-            const chunk: string = Net.TcpRecvHex(self.Sock, 16384);
-            if (chunk == "") { return new Frame { Ok: false, Error: "eof", Type: 0, Flags: 0, StreamId: 0, Payload: "" }; }
-            self.Buffer += chunk;
-        }
-        const p0: int32 = bytes.ByteAt(self.Buffer, 0) as int32;
-        const p1: int32 = bytes.ByteAt(self.Buffer, 1) as int32;
-        const p2: int32 = bytes.ByteAt(self.Buffer, 2) as int32;
-        const len: int32 = p0 * 65536 + p1 * 256 + p2;
-        if (len > self.Conn.LocalMaxFrameSize) { return new Frame { Ok: false, Error: "frame_too_large", Type: 0, Flags: 0, StreamId: 0, Payload: "" }; }
-        while (self.Buffer.Len() / 2 < 9 + len) {
-            const chunk: string = Net.TcpRecvHex(self.Sock, 16384);
-            if (chunk == "") { return new Frame { Ok: false, Error: "truncated_frame", Type: 0, Flags: 0, StreamId: 0, Payload: "" }; }
-            self.Buffer += chunk;
-        }
-        const ftype: int32 = bytes.ByteAt(self.Buffer, 3) as int32;
-        const flags: int32 = bytes.ByteAt(self.Buffer, 4) as int32;
-        const sid: int32 = (bytes.ReadU32BE(self.Buffer, 5)%2147483648) as int32;
-        const payload: string = bytes.SliceBytes(self.Buffer, 9, len as int64);
-        self.Buffer = bytes.SliceBytes(self.Buffer, (9 + len) as int64, (self.Buffer.Len() / 2 - 9 - len) as int64);
-        return new Frame { Ok: true, Error: "", Type: ftype, Flags: flags, StreamId: sid, Payload: payload };
+        var header=self.ReadExact(9);
+        if (!header.Ok) { return BadFrame(self.LastError); }
+        const len:int32=(header.Data[0]*65536+header.Data[1]*256+header.Data[2]) as int32;
+        if (len>self.Conn.LocalMaxFrameSize) { return BadFrame("frame_too_large"); }
+        const kind=header.Data[3] as int32;
+        const flags=header.Data[4] as int32;
+        const sid=((header.Data[5]%128)*16777216+header.Data[6]*65536+header.Data[7]*256+header.Data[8]) as int32;
+        var body=self.ReadExact(len);
+        if (!body.Ok) { return BadFrame(self.LastError); }
+        return new Frame { Ok:true, Error:"", Type:kind, Flags:flags, StreamId:sid, Payload:Crypto.HexEncode(body.Data) };
     }
 
     fn ApplySettings(payloadHex: string) -> string {
@@ -49,11 +85,17 @@ pub class Transport {
     fn Abort(sid: int32, error: string) -> CallResult {
         h2conn.ResetStream(self.Conn, sid);
         self.Close();
-        return Fail(error, -1, "", "", "");
+        var result=Fail(error, -1, "", "", "");
+        result.UnknownOutcome=self.DispatchAttempted;
+        return result;
     }
 
     fn UnaryCall(path: string, authority: string, payloadHex: string) -> CallResult {
         if (!self.Connected) { return Fail("not_connected", -1, "", "", ""); }
+        self.DispatchAttempted=false;
+        self.LastError="";
+        self.DeadlineUs=Time.NowUs()+(self.TimeoutMs as int64)*1000;
+        if (path.Len()>4096 || authority.Len()>1024 || payloadHex.Len()>131060) { return Fail("request_limit", -1, "", "", ""); }
         if (payloadHex.Len() % 2 != 0 || (payloadHex != "" && !bytes.IsHex(payloadHex))) {
             return Fail("invalid_request_hex", -1, "", "", "");
         }
@@ -75,8 +117,9 @@ pub class Transport {
         if (h2conn.GrantSend(self.Conn, sid, body.Len() / 2) != body.Len() / 2) {
             return self.Abort(sid, "request_window_limit");
         }
-        Net.TcpSendHex(self.Sock, EncodeH2Frame(1, 4, sid, hb));
-        Net.TcpSendHex(self.Sock, EncodeH2Frame(0, 1, sid, body));
+        if (!self.WithinDeadline()) { return self.Abort(sid,self.LastError); }
+        self.DispatchAttempted=true;
+        if (!self.SendHex(EncodeH2Frame(1, 4, sid, hb)) || !self.SendHex(EncodeH2Frame(0, 1, sid, body))) { return self.Abort(sid,self.LastError); }
         var msgHex = "";
         var respHeaders = "";
         var grpcMessage = "";
@@ -92,11 +135,11 @@ pub class Transport {
                 if (f.StreamId!=0 || (f.Flags%2==1 && f.Payload!="")) { return self.Abort(sid,"invalid_settings"); }
                 if (f.Flags % 2 == 0) {
                     if (self.ApplySettings(f.Payload)!="") { return self.Abort(sid, "invalid_settings"); }
-                    Net.TcpSendHex(self.Sock, EncodeH2Frame(4, 1, 0, ""));
+                    if (!self.SendHex(EncodeH2Frame(4, 1, 0, ""))) { return self.Abort(sid,self.LastError); }
                 }
             } else if (f.Type == 6) {
                 if (f.StreamId != 0 || f.Payload.Len() != 16) { return self.Abort(sid, "invalid_ping"); }
-                if (f.Flags % 2 == 0) { Net.TcpSendHex(self.Sock, EncodeH2Frame(6, 1, 0, f.Payload)); }
+                if (f.Flags % 2 == 0) { if (!self.SendHex(EncodeH2Frame(6, 1, 0, f.Payload))) { return self.Abort(sid,self.LastError); } }
             } else if (f.Type == 8) {
                 if (f.Payload.Len() != 8) { return self.Abort(sid, "invalid_window_update"); }
                 var increment = (bytes.ReadU32BE(f.Payload, 0) % 2147483648) as int32;
@@ -138,8 +181,8 @@ pub class Transport {
                         if (h2conn.ConsumeRecv(self.Conn, sid, received) != "") { return self.Abort(sid, "receive_window_limit"); }
                         h2conn.ReplenishRecv(self.Conn, 0, received);
                         h2conn.ReplenishRecv(self.Conn, sid, received);
-                        Net.TcpSendHex(self.Sock, EncodeH2Frame(8, 0, 0, bytes.WriteU32BE(received)));
-                        if (f.Flags % 2 == 0) { Net.TcpSendHex(self.Sock, EncodeH2Frame(8, 0, sid, bytes.WriteU32BE(received))); }
+                        if (!self.SendHex(EncodeH2Frame(8, 0, 0, bytes.WriteU32BE(received)))) { return self.Abort(sid,self.LastError); }
+                        if (f.Flags % 2 == 0) { if (!self.SendHex(EncodeH2Frame(8, 0, sid, bytes.WriteU32BE(received)))) { return self.Abort(sid,self.LastError); } }
                     }
                     msgHex += f.Payload;
                     ended = f.Flags % 2 == 1;
@@ -151,12 +194,13 @@ pub class Transport {
         if (!ended) { return self.Abort(sid, "missing_end_stream"); }
         h2conn.CloseStream(self.Conn, sid);
         var result = ValidateUnaryResponse(respHeaders, statusText, grpcMessage, msgHex, ended);
-        if (!result.Ok && result.Error != "grpc_error") { self.Close(); }
+        if (!result.Ok && result.Error != "grpc_error") { result.UnknownOutcome=true; self.Close(); }
         return result;
     }
 }
 
 pub class CallResult {
+    UnknownOutcome: bool;
     Ok: bool;
     Error: string;
     GrpcStatus: int32;
@@ -204,31 +248,33 @@ pub fn ApplyPeerSettingsPayload(conn:h2conn.Connection,payloadHex:string) -> str
     return h2conn.ApplyPeerSettings(conn,window,maxFrame);
 }
 
-// Complete the HTTP/2 handshake over a freshly connected TCP socket.
-pub fn NewClient(addr: string) -> Transport {
-    const sock: int64 = Net.TcpConnect(addr);
-    const c: h2conn.Connection = h2conn.NewConnection();
-    const t: Transport = new Transport { Sock: sock, Conn: c, Buffer: "", Connected: true };
-    // Prior-knowledge preface + empty client SETTINGS.
-    Net.TcpSendHex(sock, Preface() + EncodeH2Frame(4, 0, 0, ""));
-    var gotSettings: bool = false;
-    var guard: int32 = 0;
-    while (!gotSettings && guard < 64) {
-        guard += 1;
-        const f = t.ReadFrame();
-        if (!f.Ok) { Close(t); return t; }
-        if (f.Type == 4) {
-            if (f.StreamId!=0 || (f.Flags%2==1 && f.Payload!="")) { Close(t); return t; }
-            if (f.Flags % 2 == 0) {
-                if (t.ApplySettings(f.Payload)!="") { Close(t); return t; }
-                Net.TcpSendHex(sock, EncodeH2Frame(4, 1, 0, ""));
-                gotSettings = true;
-            }
-        } else if (f.Type == 6) {
-            if (f.Flags % 2 == 0) { Net.TcpSendHex(sock, EncodeH2Frame(6, 1, 0, f.Payload)); }
-        }
-    }
-    if (!gotSettings) { Close(t); }
+// A legacy DNS-capable blocking dial is retained for compatibility. Its dial can trap.
+pub fn NewClient(addr:string) -> Transport {
+    const socket=Net.TcpConnect(addr);
+    return Handshake(socket,5000,Time.NowUs()+5000000);
+}
+// Literal IPv4 endpoint. Dial and handshake share one monotonic deadline.
+pub fn NewClientBounded(addr:string,timeoutMs:int32) -> Transport {
+    if (timeoutMs<1 || timeoutMs>60000) { return FailedTransport("invalid_timeout"); }
+    const deadline=Time.NowUs()+(timeoutMs as int64)*1000;
+    const socket=Net.TryTcpOpen(addr,timeoutMs);
+    if (socket<=0) { return FailedTransport("connect_failed"); }
+    return Handshake(socket,timeoutMs,deadline);
+}
+fn FailedTransport(error:string) -> Transport {
+    return new Transport { Sock:-1, Conn:h2conn.NewConnection(), Connected:false, TimeoutMs:0, DeadlineUs:0, Poll:Bytes.New(0), LastError:error, DispatchAttempted:false };
+}
+fn Handshake(socket:int64,timeoutMs:int32,deadline:int64) -> Transport {
+    var t=new Transport { Sock:socket, Conn:h2conn.NewConnection(), Connected:true, TimeoutMs:timeoutMs, DeadlineUs:deadline, Poll:Bytes.New(16), LastError:"", DispatchAttempted:false };
+    var handle=socket;
+    for i in 0..8 { t.Poll[i]=(handle%256) as int32; handle=handle/256; }
+    Net.TcpSetNonblocking(socket,true);
+    if (!t.SendHex(Preface()+EncodeH2Frame(4,0,0,""))) { t.Close(); return t; }
+    const f=t.ReadFrame();
+    // The first server frame must be non-ACK SETTINGS (RFC 9113 3.4).
+    if (!f.Ok) { t.Close(); return t; }
+    if (f.Type!=4 || f.StreamId!=0 || f.Flags%2==1 || t.ApplySettings(f.Payload)!="") { t.LastError="invalid_server_settings"; t.Close(); return t; }
+    if (!t.SendHex(EncodeH2Frame(4,1,0,""))) { t.Close(); }
     return t;
 }
 
@@ -256,7 +302,7 @@ pub fn ValidateUnaryResponse(httpStatus: string, statusText: string, grpcMessage
     if (bytes.ReadU32BE(messageHex, 1) != messageHex.Len() / 2 - 5) {
         return Fail("invalid_unary_message_length", status, grpcMessage, "", httpStatus);
     }
-    return new CallResult { Ok: true, Error: "", GrpcStatus: status, GrpcMessage: grpcMessage, MessageHex: messageHex, ResponseHeaders: httpStatus, Trailers: grpcMessage };
+    return new CallResult { UnknownOutcome:false, Ok: true, Error: "", GrpcStatus: status, GrpcMessage: grpcMessage, MessageHex: messageHex, ResponseHeaders: httpStatus, Trailers: grpcMessage };
 }
 
 pub fn UnaryCall(t: Transport, path: string, authority: string, payloadHex: string) -> CallResult {
@@ -272,7 +318,7 @@ fn ParseStatus(s: string) -> int32 {
     return -1;
 }
 fn Fail(error: string, status: int32, trailers: string, msgHex: string, extra: string) -> CallResult {
-    return new CallResult { Ok: false, Error: error, GrpcStatus: status, GrpcMessage: trailers, MessageHex: msgHex, ResponseHeaders: extra, Trailers: trailers };
+    return new CallResult { UnknownOutcome:false, Ok: false, Error: error, GrpcStatus: status, GrpcMessage: trailers, MessageHex: msgHex, ResponseHeaders: extra, Trailers: trailers };
 }
 pub class Frame {
     Ok: bool;
@@ -282,3 +328,6 @@ pub class Frame {
     StreamId: int32;
     Payload: string;
 }
+
+class ReadBlock { Ok:bool; Data:bytes; }
+fn BadFrame(error:string) -> Frame { return new Frame { Ok:false, Error:error, Type:0, Flags:0, StreamId:0, Payload:"" }; }
