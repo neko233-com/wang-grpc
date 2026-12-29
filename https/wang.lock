@@ -1,0 +1,8 @@
+version = 2
+
+[[packages]]
+name = "bytes"
+git = "https://github.com/neko233-com/wang-bytes"
+selector = "branch"
+tag = "main"
+commit = "44e15f7b388dbb69010033fe22d0ef0464b548de"

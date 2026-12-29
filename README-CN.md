@@ -92,3 +92,5 @@ TLS、流式或完整 HTTP/2。
 新精确公共同锁冷安装：`integration/RunInstalledStreamPeer.sh`，grpc633e4e0 + bytes44e15f7 v3 锁，禁用 Git 后普通项目严格检查、嵌套安装测试列表和 VM/native 各1/1；独立 TCP 完整/空/错误流 VM/native 各3/3，通过且锁未变化。不是远程真实服务器/TLS 验收。
 
 `TrustedH2WireFactory.Open` 在绝对截止时间内返回全新独立所有权 wire；帧引擎仅借用工厂而不保留，`NewH2OnTrustedWire` 仅公开操作式连接、私有帧引擎和固定 HTTPS scheme/authority、独立读取缓冲。该调用者自带 wire 边界不证明 TLS 或身份，不允许把它说成 verified。原明确 h2c 本地 API 保留，复用原 unary/有限流/流控/终止 trailer；未知关闭、不重放。单 owner 同步截止时间，非并发取消。新定向纯1/1及直接相邻10/10各 VM/native stock0。真实 verified TLS 为独立子包。
+
+可选 [verified HTTPS 子包](https/README.md) 编译器内置 TLS1.3 精确 h2 ALPN、独立证书名/数字连接端点/DER 信任、私有固定 authority 帧引擎。原 h2c 独立，禁止降级重放，不宣称 bearer/mTLS/完整 gRPC；源码预检通过，实际冷安装原生待验证。

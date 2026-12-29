@@ -188,3 +188,5 @@ wire/stream closes when outcome is unknown; one owner, synchronous deadline,
 not concurrent cancellation. Strict stock0 new pure mock1/1 plus directly
 adjacent deadline/unary/stream10/10 each VM/native. Optional native verified
 TLS adapter separate below when available.
+
+Optional [verified HTTPS child](https/README.md) uses compiler-owned exact native TLS1.3 h2 ALPN, independent certificate name/numeric dial/DER trust and private fixed-authority engine. Root explicit h2c remains separate; no fallback, replay, bearer/mTLS or full gRPC claim. Source preflight passed; actual cold native proof pending.

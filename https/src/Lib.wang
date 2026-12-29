@@ -1,0 +1,160 @@
+// Explicit optional stock native TLS1.3 + exact h2 ALPN, no h2c fallback.
+import grpc;
+import tlsraw;
+
+const Window:int32=16384;
+class H2TlsWire implements grpc.TrustedH2Wire{
+    private socket:int64;private config:int64;private session:int64;private verified:bool;
+    private readonly input:bytes;private readonly output:bytes;private readonly poll:bytes;
+    private start:int32;private end:int32;private deadline:int64;private error:string;
+    fn Ready()->bool{return self.verified&&self.socket>0&&self.session>0;}
+    fn Error()->string{return self.error;}
+    fn Within()->bool{
+        if(Time.NowUs()<self.deadline){return true;}
+        self.error="timeout";return false;
+    }
+    fn SetDeadline(deadline:int64)->bool{
+        if(!tlsraw.ValidDeadline(Time.NowUs(),deadline,deadline)){self.error="invalid_deadline";return false;}
+        self.deadline=deadline;return true;
+    }
+    fn Wait(interest:int32)->bool{
+        self.poll[8]=interest;
+        while(self.Within()){
+            const remaining=self.deadline-Time.NowUs();if(remaining<=0){break;}
+            const ready=Net.TcpPoll(self.poll,0,1,Math.Imin(1000,(remaining+999)/1000) as int32);
+            if(ready<0){self.error="poll_failed";return false;}
+            if(ready>0){
+                if(interest==2&&self.poll[12]>=4&&self.poll[12]%4<2){self.error="connection_closed";return false;}
+                return self.Within();
+            }
+        }
+        self.error="timeout";return false;
+    }
+    fn Flush()->bool{
+        while(self.Within()){
+            const n=Net.TlsDrain(self.session,self.output,0,Window as int64);
+            if(n==-1){return true;}if(n<=0||n>Window){self.error="tls_drain_failed";return false;}
+            var used:int32=0;
+            while(used<n&&self.Within()){
+                const sent=Net.TryTcpSendWindow(self.socket,self.output,used,n-used);
+                if(sent==-1){if(!self.Wait(2)){return false;}continue;}
+                if(sent<=0||sent>n-used){self.error="send_failed";return false;}used+=sent;
+            }
+            if(used!=n){return false;}
+        }
+        return false;
+    }
+    fn Feed()->bool{
+        while(self.Within()){
+            if(self.start<self.end){
+                const consumed=Net.TlsFeed(self.session,self.input,self.start as int64,(self.end-self.start) as int64);
+                if(consumed<=0||consumed>self.end-self.start){self.error="tls_peer_rejected_or_invalid_record";return false;}
+                self.start+=consumed;return true;
+            }
+            const n=Net.TryTcpRecvInto(self.socket,self.input,0,Window);
+            if(n==-1){if(!self.Wait(1)){return false;}continue;}
+            if(n<0){self.error="receive_failed";return false;}
+            if(n==0){if(Net.TlsTransportEof(self.session)==1){self.error="connection_closed";}else{self.error="tls_truncated_transport";}return false;}
+            if(n>Window){self.error="receive_failed";return false;}self.start=0;self.end=n;
+        }
+        return false;
+    }
+    fn Handshake()->bool{
+        while(self.Within()){
+            if(!self.Flush()){return false;}
+            const status=Net.TlsStatus(self.session);
+            if(status<0||status%32>=16){self.error="tls_h2_handshake_failed";return false;}
+            // The dedicated H2 config enforces exact negotiated ALPN; Ready
+            // cannot arise from HTTP/1.1/no-ALPN or failed certificate/name.
+            if(status%4>=2){self.verified=true;return true;}
+            if(!self.Feed()){return false;}
+        }
+        return false;
+    }
+    fn ReadExact(count:int32,deadline:int64)->bytes{
+        if(!self.Ready()||count<0||count>1048576||!self.SetDeadline(deadline)){self.error="invalid_secure_read";self.Close();return Bytes.New(0);}
+        const data=Bytes.New(count);var offset:int32=0;
+        while(offset<count&&self.Within()){
+            if(!self.Flush()){break;}
+            const n=Net.TlsRead(self.session,data,offset as int64,Math.Imin(Window,count-offset));
+            if(n>0&&n<=count-offset){offset+=n;continue;}
+            if(n==0){self.error="connection_closed";break;}
+            if(n!=-1){self.error="tls_read_failed";break;}
+            if(!self.Feed()){break;}
+        }
+        if(offset!=count){self.Close();return Bytes.New(0);}return data;
+    }
+    fn WriteAll(data:bytes,deadline:int64)->bool{
+        if(!self.Ready()||data.Len()>1048576||!self.SetDeadline(deadline)){self.error="invalid_secure_write";self.Close();return false;}
+        var offset:int32=0;
+        while(offset<data.Len()&&self.Within()){
+            if(!self.Flush()){break;}
+            const n=Net.TlsWrite(self.session,data,offset as int64,Math.Imin(Window,data.Len()-offset));
+            if(n<=0||n>data.Len()-offset){self.error="tls_write_failed";break;}offset+=n;
+        }
+        if(offset==data.Len()&&self.Flush()){return true;}
+        self.Close();return false;
+    }
+    fn Close(){
+        if(self.session>0){
+            if(self.verified&&self.error==""&&Time.NowUs()<self.deadline&&Net.TlsCloseNotify(self.session)==1){self.Flush();}
+            Net.TlsCloseSession(self.session);self.session=-1;
+        }
+        if(self.socket>0){Net.Close(self.socket);self.socket=-1;}
+        if(self.config>0){Net.TlsCloseConfig(self.config);self.config=-1;}
+        self.verified=false;
+    }
+}
+fn FailedWire(reason:string)->H2TlsWire{
+    return new H2TlsWire{socket:-1,config:-1,session:-1,verified:false,input:Bytes.New(0),output:Bytes.New(0),poll:Bytes.New(0),start:0,end:0,deadline:0,error:reason};
+}
+class Factory implements grpc.TrustedH2WireFactory{
+    private readonly dial:string;private readonly name:string;private readonly ca:bytes;
+    fn Open(deadline:int64)->grpc.TrustedH2Wire{
+        if(!tlsraw.ValidEndpoint(self.dial)||!tlsraw.ValidName(self.name)||self.ca.Len()<1||self.ca.Len()>16384||!tlsraw.ValidDeadline(Time.NowUs(),deadline,deadline)){return FailedWire("invalid_tls_options");}
+        const config=Net.TlsH2ClientConfig(self.ca);if(config<=0){return FailedWire("invalid_tls_trust");}
+        const remaining=deadline-Time.NowUs();if(remaining<=0){Net.TlsCloseConfig(config);return FailedWire("timeout");}
+        const socket=Net.TryTcpOpen(self.dial,((remaining+999)/1000) as int32);
+        if(socket<=0){Net.TlsCloseConfig(config);return FailedWire("connect_failed");}
+        const session=Net.TlsOpenClient(config,self.name);
+        if(session<=0){Net.Close(socket);Net.TlsCloseConfig(config);return FailedWire("invalid_tls_session");}
+        const poll=Bytes.New(16);var handle=socket;
+        for i in 0..8{poll[i]=(handle%256) as int32;handle/=256;}
+        Net.TcpSetNonblocking(socket,true);
+        const wire=new H2TlsWire{socket:socket,config:config,session:session,verified:false,input:Bytes.New(Window),output:Bytes.New(Window),poll:poll,start:0,end:0,deadline:deadline,error:""};
+        if(!wire.Handshake()){wire.Close();}
+        return wire;
+    }
+}
+pub class UnaryResult{
+    Ok:bool;UnknownOutcome:bool;Error:string;GrpcStatus:int32;GrpcMessage:string;MessageHex:string;HttpStatus:string;
+}
+pub class StreamResult{
+    Ok:bool;UnknownOutcome:bool;Error:string;GrpcStatus:int32;GrpcMessage:string;HttpStatus:string;Messages:List<bytes>;
+}
+pub class Client{
+    private readonly engine:grpc.TrustedH2Connection;
+    pub fn Connected()->bool{return self.engine.Connected();}
+    pub fn Error()->string{return self.engine.Error();}
+    pub fn Close(){self.engine.Close();}
+    pub fn UnaryCall(path:string,payloadHex:string)->UnaryResult{
+        const r=self.engine.UnaryCall(path,payloadHex);
+        return new UnaryResult{Ok:r.Ok,UnknownOutcome:r.UnknownOutcome,Error:r.Error,GrpcStatus:r.GrpcStatus,GrpcMessage:r.GrpcMessage,MessageHex:r.MessageHex,HttpStatus:r.ResponseHeaders};
+    }
+    pub fn ServerStreamCollect(path:string,payloadHex:string,maxMessages:int32,maxMessageBytes:int32,maxEnvelopeBytes:int32)->StreamResult{
+        const r=self.engine.ServerStreamCollect(path,payloadHex,maxMessages,maxMessageBytes,maxEnvelopeBytes);
+        return new StreamResult{Ok:r.Ok,UnknownOutcome:r.UnknownOutcome,Error:r.Error,GrpcStatus:r.GrpcStatus,GrpcMessage:r.GrpcMessage,HttpStatus:r.HttpStatus,Messages:r.Messages};
+    }
+}
+// Certificate identity and dial are independent trusted inputs. Authority
+// is derived solely from the admitted identity and canonical dial port.
+pub fn ConnectVerified(dial:string,trustedName:string,caDer:bytes,timeoutMs:int32)->Client{
+    var authority="";var ca=Bytes.New(0);
+    if(tlsraw.ValidEndpoint(dial)&&tlsraw.ValidName(trustedName)&&caDer.Len()>=1&&caDer.Len()<=16384&&timeoutMs>=1&&timeoutMs<=60000){
+        const colon=dial.IndexOf(":");authority=trustedName+":"+dial.Substr(colon+1,dial.Len()-colon-1);
+        ca=caDer.Slice(0,caDer.Len());
+    }
+    const factory:grpc.TrustedH2WireFactory=new Factory{dial:dial,name:trustedName,ca:ca};
+    const engine=grpc.NewH2OnTrustedWire(factory,authority,timeoutMs,Time.NowUs()+(timeoutMs as int64)*1000);
+    return new Client{engine:engine};
+}

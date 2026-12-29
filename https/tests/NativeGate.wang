@@ -1,0 +1,40 @@
+import adapter;
+import fs;
+
+fn main(){
+    const args=Os.Args();AssertEq(args.Len(),3);
+    const mode=args[0];var dial=args[1];const ca=Crypto.HexDecodeBytes(fs.read_bytes(args[2]));
+    var name="localhost";if(mode=="wrong_name"){name="wrong.fixture";}if(mode=="invalid_endpoint"){dial="localhost:1";}
+    var timeout:int32=1500;if(mode=="timeout"){timeout=200;}if(mode=="invalid_timeout"){timeout=0;}
+    const client=adapter.ConnectVerified(dial,name,ca,timeout);
+    if(mode=="wrong_ca"||mode=="wrong_name"||mode=="wrong_alpn"||mode=="no_alpn"||mode=="invalid_endpoint"||mode=="invalid_timeout"||mode=="bad_settings"){
+        Assert(!client.Connected());Assert(client.Error()!="");
+        const failed=client.UnaryCall("/fixture.Game/Get","00ff");Assert(!failed.Ok&&!failed.UnknownOutcome);
+        client.Close();Io.Println("PASS "+mode);return;
+    }
+    Assert(client.Connected());
+    const invalid=client.UnaryCall("relative","00ff");Assert(!invalid.Ok&&!invalid.UnknownOutcome&&client.Connected());
+    const invalidLimits=client.ServerStreamCollect("/fixture.Game/Subscribe","00ff",0,4,64);Assert(!invalidLimits.Ok&&!invalidLimits.UnknownOutcome&&client.Connected());
+    if(mode=="unary"){
+        const r=client.UnaryCall("/fixture.Game/Get","00ff");Assert(r.Ok&&!r.UnknownOutcome&&client.Connected());AssertEq(r.GrpcStatus,0);AssertEq(r.MessageHex,"0000000002aabb");AssertEq(r.HttpStatus,"200");
+    }else{
+        const r=client.ServerStreamCollect("/fixture.Game/Subscribe","00ff",3,4,64);
+        if(mode=="fragmented"||mode=="empty"){
+            Assert(r.Ok&&!r.UnknownOutcome&&client.Connected());AssertEq(r.HttpStatus,"200");AssertEq(r.GrpcStatus,0);
+            if(mode=="empty"){AssertEq(r.Messages.Len(),0);}else{AssertEq(r.Messages.Len(),3);AssertEq(Crypto.HexEncode(r.Messages.Get(0)),"00ff");AssertEq(Crypto.HexEncode(r.Messages.Get(1)),"e88cb6");AssertEq(r.Messages.Get(2).Len(),0);}
+        }else if(mode=="error"){
+            Assert(!r.Ok&&!r.UnknownOutcome&&client.Connected());AssertEq(r.GrpcStatus,7);AssertEq(r.GrpcMessage,"failure");AssertEq(r.Messages.Len(),0);
+        }else{
+            Assert(!r.Ok&&r.UnknownOutcome&&!client.Connected());AssertEq(r.Messages.Len(),0);
+            if(mode=="missing_status"){AssertEq(r.Error,"missing_grpc_status");}
+            if(mode=="duplicate_status"){AssertEq(r.Error,"invalid_status_trailer");}
+            if(mode=="bad_media"){AssertEq(r.Error,"invalid_content_type");}
+            if(mode=="reset"){AssertEq(r.Error,"rst_stream");}
+            if(mode=="goaway"){AssertEq(r.Error,"goaway");}
+            if(mode=="timeout"){AssertEq(r.Error,"timeout");}
+            if(mode=="message_limit"){AssertEq(r.Error,"message_count_limit");}
+            const again=client.ServerStreamCollect("/fixture.Game/Subscribe","00ff",3,4,64);Assert(!again.Ok&&!again.UnknownOutcome);AssertEq(again.Error,"not_connected");
+        }
+    }
+    client.Close();client.Close();Assert(!client.Connected());Io.Println("PASS "+mode);
+}
