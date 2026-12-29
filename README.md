@@ -51,3 +51,22 @@ still trap; the caller is responsible for timeout policy.
 
 Local Wang 1.0.9 macOS arm64: 13/13 VM tests and 13/13 native tests
 (8 existing + 5 new, including loopback valid and missing-status results).
+
+## Canonical compiler and ownership migration
+
+The 179 legacy declaration tokens were migrated to `const`. The bytes
+dependency is locked to exact public main commit
+`44e15f7b388dbb69010033fe22d0ef0464b548de` in the tracked v2 lock;
+the unused general wang-json dependency was removed. Resource manifest
+validation uses bounded raw JSONWire scanning (64 KiB, depth 16, 4,096 tokens,
+256 keys/object; rejects decoded duplicate keys) and exact top-level fields,
+without interpreting JSON paths or coercing numeric versions.
+
+HPACK dynamic table owns insertion/eviction; indexed output is an independent
+small header value and integer decoding returns a typed value/position rather
+than a borrowed output list. Connection flow and transport carry own their
+mutations; the module-level call APIs remain unchanged. Strict package and
+all three fixture consumer checks, 13 VM and 13 native cases passed on current
+macOS, including RFC HPACK vectors, flow state, malformed frames and actual
+local h2c mock with valid/missing trailers. No real gRPC server, TLS, full
+HTTP/2, general streaming, Linux or production acceptance.

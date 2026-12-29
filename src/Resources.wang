@@ -1,6 +1,6 @@
 // wang-grpc resource manifest validation and frame resource loader.
 
-import wjson;
+import jsonwire;
 import "lib.wang" as grpc;
 
 pub class Validation {
@@ -12,28 +12,54 @@ pub fn ManifestJson() -> string {
     return r#"{"name":"wang-grpc","version":"0.5.0","kind":"second-party","entry":"src/lib.wang","capabilities":["framing","status","metadata","timeout","http2-framing","http2-settings","http2-flow-control-frames","hpack","hpack-huffman","hpack-dynamic-table","grpc-http2","h2c-transport"]}"#;
 }
 
+// Manifest lookups are exact top-level token keys; no DOM number coercion
+// or arbitrary JSON-path lookup. Bounded scanner rejects decoded duplicates.
+fn ManifestValueIndex(scan: jsonwire.Scan,key: string) -> int32 {
+    var depth:int32=0;
+    for i in 0..scan.tokens.Len() {
+        const token=scan.tokens.Get(i);
+        if (token.kind=="object_start" || token.kind=="array_start") { depth+=1; }
+        else if (token.kind=="object_end" || token.kind=="array_end") { depth-=1; }
+        else if (depth==1 && token.kind=="key") {
+            const decoded=jsonwire.decode_string_window(scan.data,token.start,token.end-token.start,65536,65536);
+            if (decoded.ok && decoded.data.AsString()==key) { return i+2; }
+        }
+    }
+    return -1;
+}
+fn ManifestString(scan: jsonwire.Scan,key: string) -> string {
+    const index=ManifestValueIndex(scan,key);
+    if (index<0 || index>=scan.tokens.Len()) { return ""; }
+    const token=scan.tokens.Get(index);
+    if (token.kind!="string") { return ""; }
+    const decoded=jsonwire.decode_string_window(scan.data,token.start,token.end-token.start,65536,65536);
+    if (!decoded.ok) { return ""; }
+    return decoded.data.AsString();
+}
 pub fn ValidateManifest(text: string) -> Validation {
-    let d = wjson.Parse(text);
-    if (!d.Ok) { return new Validation { Ok: false, Error: "invalid_json" }; }
-    if (wjson.KindOf(d.Root) != "object") { return new Validation { Ok: false, Error: "not_object" }; }
-    if (wjson.AsString(wjson.Get(d.Root, "name")) != "wang-grpc") { return new Validation { Ok: false, Error: "name_mismatch" }; }
-    if (wjson.AsString(wjson.Get(d.Root, "kind")) != "second-party") { return new Validation { Ok: false, Error: "bad_kind" }; }
-    if (wjson.AsString(wjson.Get(d.Root, "entry")) != "src/lib.wang") { return new Validation { Ok: false, Error: "entry_mismatch" }; }
-    if (wjson.AsString(wjson.Get(d.Root, "version")) == "") { return new Validation { Ok: false, Error: "missing_version" }; }
-    if (!wjson.HasKey(d.Root, "capabilities")) { return new Validation { Ok: false, Error: "missing_capabilities" }; }
+    const raw=text.AsBytes();
+    const scan=jsonwire.scan_unique_keys_window(raw,0,raw.Len(),65536,16,4096,256);
+    if (!scan.ok) { return new Validation { Ok: false, Error: "invalid_json" }; }
+    if (scan.tokens.Len()==0 || scan.tokens.Get(0).kind!="object_start") { return new Validation { Ok:false, Error:"not_object" }; }
+    if (ManifestString(scan,"name") != "wang-grpc") { return new Validation { Ok: false, Error: "name_mismatch" }; }
+    if (ManifestString(scan,"kind") != "second-party") { return new Validation { Ok: false, Error: "bad_kind" }; }
+    if (ManifestString(scan,"entry") != "src/lib.wang") { return new Validation { Ok: false, Error: "entry_mismatch" }; }
+    if (ManifestString(scan,"version") == "") { return new Validation { Ok: false, Error: "missing_version" }; }
+    const capabilities=ManifestValueIndex(scan,"capabilities");
+    if (capabilities<0 || capabilities>=scan.tokens.Len() || scan.tokens.Get(capabilities).kind!="array_start") { return new Validation { Ok: false, Error: "missing_capabilities" }; }
     return new Validation { Ok: true, Error: "" };
 }
 
 // Each non-empty non-comment line is a hex-encoded gRPC stream that must decode without error.
 pub fn ValidateFrames(text: string) -> Validation {
-    let lines = text.Split("\n");
+    const lines = text.Split("\n");
     var seen: int32 = 0;
     var i: int32 = 0;
     while (i < lines.Len()) {
-        let line: string = lines.Get(i).Trim();
+        const line: string = lines.Get(i).Trim();
         if (line != "" && !line.StartsWith("#")) {
             seen += 1;
-            let frames = grpc.DecodeStream(line);
+            const frames = grpc.DecodeStream(line);
             if (frames.Len() == 0) { return new Validation { Ok: false, Error: "empty_stream" }; }
             var j: int32 = 0;
             while (j < frames.Len()) {

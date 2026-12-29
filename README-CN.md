@@ -43,3 +43,14 @@ wang test --native tests/Grpc.test.wang
 
 Wang 1.0.9（macOS arm64）VM 及 Native 各 13/13（原有 8 + 新增 5），
 包含合法及缺失终结状态的本地环回测试。
+
+## 当前编译器及所有权迁移
+
+179 条历史声明迁移为 const；bytes 固定公开 main 提交
+44e15f7b388dbb69010033fe22d0ef0464b548de，并跟踪 v2 锁。移除旧 wang-json，
+资源清单直接使用有界 JSONWire（64 KiB、深度 16、4096 token、每对象 256 键，
+拒绝解码重复键），精确顶层字段，不混用 JSON 路径或数字转字符串版本号。
+HPACK 动态表自有增删，整数读取返回值及位置，连接流控与传输缓冲由所有者修改，
+模块级调用形式不变。当前 macOS 严格包及三个调用者检查通过，VM/Native
+各 13 项（HPACK 向量、流控、畸形帧、本机 h2c 合成响应与缺失尾部）。
+未连接真实 gRPC 服务，未验证 TLS、完整 HTTP/2、流式调用、Linux 或生产。
