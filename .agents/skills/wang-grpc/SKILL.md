@@ -9,8 +9,8 @@ description: "Use gRPC wire framing, HPACK and bounded unary cleartext HTTP/2 he
 Use the exact package API, not a guessed standard-library equivalent.
 
 - Package: `wang-grpc`, manifest version `0.5.0`, entry `src/lib.wang`.
-- Source revision: `dc89ad31d2c408273b1adba014f5e2d94307d511` (reviewed source, not a release tag).
-- Catalog source evidence: `6fe61174960385afdde13f99cd69a8c9d5db37ad` (historical proof may differ from the source revision).
+- Source revision: `8f089bc32b8b4cddedf3decfa22256edae34bce8` (reviewed source, not a release tag).
+- Catalog source evidence: `dc89ad31d2c408273b1adba014f5e2d94307d511` (historical proof may differ from the source revision).
 - Declared dependency aliases: bytes. Preserve a checked lock and the configured shared cache.
 - Read `wang.toml`, `src/lib.wang`, and `README.md` before implementing a consumer; exact signatures and limitations live there. Relative imports are case-sensitive.
 - For a new consumer, the named-ref descriptor is `grpc = { git = "https://github.com/neko233-com/wang-grpc", branch = "main" }` under `[dependencies]`. Verify the resolved commit against the source you reviewed and retain its exact lock. Import with `import grpc;`. Do not silently update an existing lock.
