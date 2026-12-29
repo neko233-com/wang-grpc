@@ -43,8 +43,10 @@ The transport bounds received HTTP/2 frames to the local maximum, request
 DATA to the peer frame/window limit, and a response envelope to 65,535 bytes.
 It accounts for connection and stream receive windows and emits WINDOW_UPDATE
 for consumed DATA. Unsupported continuation, padding, priority and server
-push fail explicitly. This remains a sequential prior-knowledge h2c unary
-client, not a general HTTP/2 or gRPC implementation. No TLS, compression, streaming, cross-header-block HPACK state guarantee, or complete metadata/content-type validation is claimed.
+push fail explicitly. This is the historical unary acceptance boundary; the shared current
+transport additionally verifies initial metadata and supports finite
+server-stream collection as specified below. Still no TLS, compression,
+incremental streaming, cross-header-block HPACK state guarantee, or full HTTP/2.
 
 `NewH2cClientBounded("127.0.0.1:50051", 1500)` uses a numeric IPv4 endpoint and a 1–60,000 ms monotonic deadline across dial and handshake, then a fresh deadline per unary operation. Socket I/O uses recoverable nonblocking byte windows and polling; timeout, EOF and send/poll errors close the transport. Inspect `Connected` and `LastError` on construction. Legacy `NewH2cClient` retains blocking DNS-capable dial semantics (which can trap and has no bounded DNS/connect guarantee); subsequent handshake/operation I/O uses 5,000 ms deadlines. Use the bounded constructor for trusted numeric h2c endpoints. The deadline bounds deliberate I/O waiting, not scheduler or CPU pauses.
 
@@ -118,3 +120,54 @@ checks passed. No real gRPC server, TLS, streaming or full HTTP/2 signoff.
 ## Recoverable deadline acceptance
 
 Three focused VM/native local TCP cases cover invalid bounded endpoints, invalid timeout, stalled/closed handshake, pre-dispatch invalid payload, stalled and truncated response, closed no-replay follow-up, and split binary frame success. Strict package and fixture ownership checks pass. These are synthetic h2c peers, not a real gRPC deployment or TLS interoperability test.
+
+## Strict initial metadata and finite server-stream collection
+
+`H2cUnaryCall` and new `H2cServerStreamCollect(client,path,authority,
+payloadHex,maxMessages,maxMessageBytes,maxEnvelopeBytes)` share one checked
+prior-knowledge sequential h2c transport. An initial header block must have
+one valid `:status` before regular headers and one gRPC content-type
+(`application/grpc` or `application/grpc+<ASCII token>` without parameters;
+the raw payload format remains caller-owned). Optional grpc-encoding must
+be identity. Terminal trailers require one explicit canonical grpc-status
+0–16, END_STREAM, no pseudo headers/repeated status/content-type; optional
+grpc-message is bounded raw header text. Trailers-only remote errors are
+accepted, duplicate/header-phase violations fail closed. DATA on a different
+stream or END_STREAM without terminal status is rejected. No CONTINUATION,
+padding, priority, push, compression or cross-block HPACK state guarantee.
+
+Request target must be nonempty root-relative visible ASCII (no fragment,
+query or backslash); authority is nonempty visible ASCII excluding URI
+delimiters/userinfo and control/space. Existing size/hex limits and separately
+trusted endpoint policy remain. Invalid local request/response limits are
+refused before dispatch. Legal prior unary calls retain framed `MessageHex`
+and exactly one response message under the existing 65,535-byte envelope.
+
+`ServerStreamResult.Messages` is an owned ordered `List<bytes>` for zero or
+more complete uncompressed raw messages. Limits: caller 1–128 messages,
+0–256 KiB per payload, 5 bytes–1 MiB total encoded gRPC envelope; additional
+128 KiB cumulative HTTP/2 frame/control overhead, max 4,096 frames and the
+existing shared 1–60,000 ms transport deadline. Frame fragments and arbitrary
+gRPC envelope splits are collected and validated once, including empty/raw
+NUL/non-UTF-8 messages. Complete terminal HTTP200/grpc-status0 is required
+before publishing data. A nonzero validated grpc-status is a known error
+with empty Messages (even after valid prefix); malformed/truncated/overcap
+or transport/timeout after dispatch returns UnknownOutcome=true with empty
+Messages and closes. Never replay automatically.
+
+This is **finite completed-response collection**, not live incremental
+server streaming, client/bidirectional streaming, concurrent streams,
+compression or TLS. Envelope/control limits are logical byte caps, not a
+process RSS or throughput claim. Caller owns credentials, endpoint trust,
+message schema and external retry/reconciliation.
+
+Wang 1.0.10 Mac arm64 compiler SHA256
+`b0f1664c7dc80e63d75d9bc056843f7ec85a7c25c75868f59c0381fcb2a8baed`: strict
+package/consumer, new pure2/2 VM/native each, adjacent UnaryValidation5/5,
+TransportDeadline3/3, malformed HPACK local1/1 each; independently implemented
+Python raw TCP HTTP/2 peer actual 17 modes VM/native each (split envelope,
+empty, known/trailers-only error, metadata phase/content-type, duplicates,
+missing status, compression, size/count/total/truncation, wrong stream, timeout,
+invalid-before-dispatch and no replay). Run `WANG_GATE_COMPILER=wang python3 -B
+integration/RunServerStreamPeer.py`. No real gRPC server/TLS/full HTTP2,
+platform/performance acceptance.

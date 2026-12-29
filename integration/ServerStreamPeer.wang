@@ -1,0 +1,33 @@
+import "../src/lib.wang" as grpc;
+fn main() {
+    const args=Os.Args(); AssertEq(args.Len(),3);
+    const mode=args[0]; const endpoint=args[1]; const expected=args[2];
+    var timeout:int32=2000; if (mode=="timeout") { timeout=150; }
+    const client=grpc.NewH2cClientBounded(endpoint,timeout);
+    Assert(client.Connected);
+    const invalid=grpc.H2cServerStreamCollect(client,"relative",endpoint,"",3,4,64);
+    Assert(!invalid.Ok && !invalid.UnknownOutcome && client.Connected); AssertEq(invalid.Error,"invalid_request_target");
+    const badLimits=grpc.H2cServerStreamCollect(client,"/fixture.Game/Subscribe",endpoint,"",0,4,64);
+    Assert(!badLimits.Ok && !badLimits.UnknownOutcome && client.Connected); AssertEq(badLimits.Error,"invalid_response_limits");
+    const result=grpc.H2cServerStreamCollect(client,"/fixture.Game/Subscribe",endpoint,"00ff",3,4,64);
+    if (expected=="ok") {
+        Assert(result.Ok && !result.UnknownOutcome && client.Connected);
+        AssertEq(result.GrpcStatus,0); AssertEq(result.HttpStatus,"200");
+        if (mode=="empty") { AssertEq(result.Messages.Len(),0); }
+        else {
+            AssertEq(result.Messages.Len(),3);
+            AssertEq(Crypto.HexEncode(result.Messages.Get(0)),"00ff");
+            AssertEq(Crypto.HexEncode(result.Messages.Get(1)),"e88cb6");
+            AssertEq(result.Messages.Get(2).Len(),0);
+        }
+    } else {
+        Assert(!result.Ok); AssertEq(result.Error,expected); AssertEq(result.Messages.Len(),0);
+        if (expected=="grpc_error") { Assert(!result.UnknownOutcome && client.Connected); AssertEq(result.GrpcStatus,7); AssertEq(result.GrpcMessage,"failure"); }
+        else {
+            Assert(result.UnknownOutcome && !client.Connected);
+            const again=grpc.H2cServerStreamCollect(client,"/fixture.Game/Subscribe",endpoint,"00ff",3,4,64);
+            Assert(!again.Ok && !again.UnknownOutcome); AssertEq(again.Error,"not_connected");
+        }
+    }
+    grpc.H2cClose(client); Io.Println("PASS "+mode);
+}

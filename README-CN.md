@@ -80,3 +80,11 @@ HpackDecode 先线性验证 ASCII hex，再解析自有字节窗口；每块构�
 新增 VM/Native 各 4 项（VM 分阶段），旧 RFC 向量和本机 h2c 受影响回归各 5 项。
 实际本机无效 HPACK 关闭且无部分响应。严格包及调用者检查通过；未验证真实服务、
 TLS、流式或完整 HTTP/2。
+
+## 严格头部与有界有限服务端流收集
+
+`H2cUnaryCall` 与 `H2cServerStreamCollect(client,path,authority,payloadHex,maxMessages,maxMessageBytes,maxEnvelopeBytes)` 共用一个顺序 prior-knowledge h2c 状态机。首个头块必须先有唯一合法 :status 与 gRPC content-type（application/grpc 或 +ASCII token，无参数），可选 grpc-encoding 只允许 identity；终端必须 END_STREAM 且唯一 grpc-status 0–16，不允许伪头、重复状态、终端 Content-Type。Trailer-only 远端错误可识别；拒绝错误阶段、不同 stream DATA、无状态结束。请求目标/authority 先进行可见 ASCII 与长度/hex 检查，拒绝非法参数时不发送请求。合法一元调用继续保留完整 MessageHex 与 65,535 字节信封上限。
+
+新接口返回有序独立 `List<bytes>`，允许零或多条完整未压缩消息，调用方上限 1–128 条、单条 0–256KiB、总 gRPC 信封 5 字节–1MiB，另有 HTTP/2 控制/帧开销 128KiB、4096 帧及原 1–60000ms 整次截止时间。任意 DATA/信封分片、空值、NUL/非 UTF8 bytes 可精确保留；只在完整 HTTP200/grpc-status0 才发布消息。非零终端为已知错误、消息空；截断/超限/非法/发送后失败 UnknownOutcome=true、关闭且不返回部分消息，不自动重放。
+
+这不是实时逐条流式回调、双向/客户端流、多路并发、完整 HTTP/2、跨块 HPACK 或 TLS。冻结 Wang 1.0.10 Mac arm64 SHA256 b0f1664c7dc80e63d75d9bc056843f7ec85a7c25c75868f59c0381fcb2a8baed：严格包和调用者、新纯测试 VM/native 各2/2、旧受影响各5+3+1、独立 Python 真实本地 TCP HTTP/2 对端17模式 VM/native 各通过。使用 WANG_GATE_COMPILER=wang python3 -B integration/RunServerStreamPeer.py。未连接真实 gRPC 服务或跨平台/吞吐量验收。

@@ -34,3 +34,7 @@ Use the exact package API, not a guessed standard-library equivalent.
 - Start with `wang check .`; run only the affected existing test group(s): `tests/FlowSafety.test.wang`, `tests/Grpc.test.wang`, `tests/HpackSafety.test.wang`, `tests/Resources.test.wang`, `tests/TransportDeadline.test.wang`, `tests/UnaryValidation.test.wang`.
 - Example from repo root: `wang test tests/FlowSafety.test.wang --strict -j 1` and `wang test tests/FlowSafety.test.wang --strict --native -j 1`. These are commands, not new verification receipts. Use only the changed test group during development; use explicit synthetic/local service fixtures and remove only owned scratch processes/files.
 - If the checked compiler or dependency rejects older syntax, migrate intentionally with tests; never disable ownership to hide a diagnostic. Do not claim TLS, live service, platform or production acceptance beyond actual evidence.
+
+## Strict finite server-stream collection
+
+H2cServerStreamCollect shares unary transport with strict initial HTTP status/gRPC media and terminal status/trailer rules. Caller caps ≤128 messages/256KiB each/1MiB envelope; owned ordered raw bytes only after complete terminal success, no partial result or automatic retry. Known nonzero remote status separate from UnknownOutcome after malformed/transport loss. Finite completed-response collection, not incremental streaming, TLS or concurrent multiplexing. Run WANG_GATE_COMPILER=wang python3 -B integration/RunServerStreamPeer.py for independent 17-mode loopback peer.
