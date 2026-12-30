@@ -6,9 +6,9 @@ cd "$(dirname "$0")/.."; root="$PWD"; compiler="${WANG_GATE_COMPILER:-wang}"; pi
 [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo 'usage: RunInstalledStreamPeer.sh <reviewed exact public grpc source>' >&2; exit 2; }
 scratch=$(mktemp -d /tmp/wang-grpc-installed.XXXXXX); trap 'rm -rf -- "$scratch"' EXIT HUP INT TERM
 mkdir -p "$scratch/app/tests/nested"; cd "$scratch/app"; export WANG_HOME="$scratch/home"
-git -C "$root" show "$pin:integration/ServerStreamPeer.wang" | sed 's@import "../src/lib.wang" as grpc;@import grpc;@' > Main.wang
+git -C "$root" show "$pin:integration/ServerStreamPeer.wang" | sed 's@import "../src/Lib.wang" as Grpc;@import Grpc;@' > Main.wang
 cat > tests/nested/Installed.test.wang <<'WANG'
-import grpc;
+import Grpc;
 @Test
 fn InstalledExactStreamApi(){
     AssertEq(grpc.EncodeFrame("00ff",false),"000000000200ff");
@@ -24,11 +24,11 @@ name = "grpc-installed-stream"
 version = "0.1.0"
 entry = "Main.wang"
 [dependencies]
-grpc = { git = "https://github.com/neko233-com/wang-grpc", branch = "main" }
-bytes = { git = "https://github.com/neko233-com/wang-bytes", branch = "main" }
+Grpc = { git = "https://github.com/neko233-com/wang-grpc", branch = "main" }
+ByteCodec = { git = "https://github.com/neko233-com/wang-bytes", branch = "main" }
 MANIFEST
-"$compiler" get . --install grpc --commit "$pin" --install bytes --commit 44e15f7b388dbb69010033fe22d0ef0464b548de --reachable
-python3 -B -c 'import sys,tomllib; d=tomllib.load(open("wang.lock","rb")); rows={r["name"]:r for r in d["packages"]};assert d["version"]==3 and set(rows)=={"grpc","bytes"} and rows["grpc"]["commit"]==sys.argv[1] and rows["bytes"]["commit"]=="44e15f7b388dbb69010033fe22d0ef0464b548de";print("exact cold grpc+bytes v3 lock")' "$pin"
+"$compiler" get . --install Grpc --commit "$pin" --install ByteCodec --commit e5fda831df8bcdfb8f518cdf58fb2223ad042fce --reachable
+python3 -B -c 'import sys,tomllib; d=tomllib.load(open("wang.lock","rb")); rows={r["name"]:r for r in d["packages"]};assert d["version"]==3 and set(rows)=={"Grpc","ByteCodec"} and rows["Grpc"]["commit"]==sys.argv[1] and rows["ByteCodec"]["commit"]=="e5fda831df8bcdfb8f518cdf58fb2223ad042fce";print("exact cold grpc+bytes v3 lock")' "$pin"
 before=$(shasum -a256 wang.lock|cut -d' ' -f1); export GIT_ALLOW_PROTOCOL=none
 "$compiler" check . --ownership
 "$compiler" test tests/nested --list --json

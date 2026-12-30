@@ -4,5 +4,5 @@ version="0.1.0"
 entry="src/Lib.wang"
 description="Optional verified native TLS1.3 exact H2 transport for bounded gRPC"
 [dependencies]
-grpc={git="https://github.com/neko233-com/wang-grpc",branch="main"}
-bytes={git="https://github.com/neko233-com/wang-bytes",branch="main"}
+Grpc={git="https://github.com/neko233-com/wang-grpc",branch="main"}
+ByteCodec={git="https://github.com/neko233-com/wang-bytes",branch="main"}

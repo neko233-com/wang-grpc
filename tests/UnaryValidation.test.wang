@@ -1,36 +1,36 @@
-import "../src/Transport.wang" as transport;
-import "../src/lib.wang" as grpc;
+import "../src/Transport.wang" as Transport;
+import "../src/Lib.wang" as Grpc;
 
 @Test
 fn RequiresExplicitTerminalStatusAndCompleteUnaryFrame() {
-    Assert(!transport.ValidateUnaryResponse("200", "", "", "0000000000", true).Ok);
-    Assert(!transport.ValidateUnaryResponse("200", "0", "", "0000000000", false).Ok);
-    Assert(!transport.ValidateUnaryResponse("503", "0", "", "0000000000", true).Ok);
-    Assert(!transport.ValidateUnaryResponse("200", "0", "", "", true).Ok);
-    Assert(!transport.ValidateUnaryResponse("200", "0", "", "0000000002ff", true).Ok);
-    Assert(!transport.ValidateUnaryResponse("200", "0", "", "00000000000000000000", true).Ok);
-    Assert(!transport.ValidateUnaryResponse("200", "0", "", "0100000000", true).Ok);
-    var good = transport.ValidateUnaryResponse("200", "0", "", "0000000002aabb", true);
+    Assert(!Transport.ValidateUnaryResponse("200", "", "", "0000000000", true).Ok);
+    Assert(!Transport.ValidateUnaryResponse("200", "0", "", "0000000000", false).Ok);
+    Assert(!Transport.ValidateUnaryResponse("503", "0", "", "0000000000", true).Ok);
+    Assert(!Transport.ValidateUnaryResponse("200", "0", "", "", true).Ok);
+    Assert(!Transport.ValidateUnaryResponse("200", "0", "", "0000000002ff", true).Ok);
+    Assert(!Transport.ValidateUnaryResponse("200", "0", "", "00000000000000000000", true).Ok);
+    Assert(!Transport.ValidateUnaryResponse("200", "0", "", "0100000000", true).Ok);
+    var good = Transport.ValidateUnaryResponse("200", "0", "", "0000000002aabb", true);
     Assert(good.Ok);
     AssertEq(good.MessageHex, "0000000002aabb");
 }
 @Test
 fn PreservesRemoteStatusAndRejectsInvalidStatus() {
-    var error = transport.ValidateUnaryResponse("200", "11", "outside range", "", true);
+    var error = Transport.ValidateUnaryResponse("200", "11", "outside range", "", true);
     Assert(!error.Ok);
     AssertEq(error.GrpcStatus, 11);
     AssertEq(error.GrpcMessage, "outside range");
     AssertEq(error.Error, "grpc_error");
-    AssertEq(transport.ValidateUnaryResponse("200", "17", "", "", true).Error, "invalid_grpc_status");
-    AssertEq(transport.ValidateUnaryResponse("200", "0x0", "", "0000000000", true).Error, "invalid_grpc_status");
+    AssertEq(Transport.ValidateUnaryResponse("200", "17", "", "", true).Error, "invalid_grpc_status");
+    AssertEq(Transport.ValidateUnaryResponse("200", "0x0", "", "0000000000", true).Error, "invalid_grpc_status");
 }
 @Test
 fn FrameDecoderRejectsOverflowAndMalformedHex() {
-    Assert(!grpc.DecodeFrame("007fffffff", 0).Ok);
-    Assert(!grpc.DecodeFrame("00ffffffff", 0).Ok);
-    Assert(!grpc.DecodeFrame("0000000000f", 0).Ok);
-    Assert(!grpc.DecodeFrame("0000000001zz", 0).Ok);
-    Assert(!grpc.DecodeFrame("0000000000", 2147483647).Ok);
+    Assert(!Grpc.DecodeFrame("007fffffff", 0).Ok);
+    Assert(!Grpc.DecodeFrame("00ffffffff", 0).Ok);
+    Assert(!Grpc.DecodeFrame("0000000000f", 0).Ok);
+    Assert(!Grpc.DecodeFrame("0000000001zz", 0).Ok);
+    Assert(!Grpc.DecodeFrame("0000000000", 2147483647).Ok);
 }
 
 fn UnaryFixture(address: Channel<string>, complete: Channel<int>, release: Channel<int>, mode: int32) {
@@ -39,15 +39,15 @@ fn UnaryFixture(address: Channel<string>, complete: Channel<int>, release: Chann
     var socket = Net.TcpAccept(listener);
     Net.SetTimeout(socket, 2000);
     Net.TcpRecvHex(socket, 16384);
-    Net.TcpSendHex(socket, grpc.Http2SettingsFrame([], false));
+    Net.TcpSendHex(socket, Grpc.Http2SettingsFrame([], false));
     // Wait for the client to acknowledge SETTINGS and send the call.
     Net.TcpRecvHex(socket, 16384);
-    var response = grpc.Http2EncodeFrame(1, 4, 1, grpc.HpackEncode(grpc.GrpcResponseHeaders(""), false));
+    var response = Grpc.Http2EncodeFrame(1, 4, 1, Grpc.HpackEncode(Grpc.GrpcResponseHeaders(""), false));
     if (mode >= 0) {
-        if (mode == 0) { response += grpc.Http2GrpcMessageFrame(1, "aabb", false); }
-        response += grpc.Http2EncodeFrame(1, 5, 1, grpc.HpackEncode(grpc.GrpcTrailerHeaders(mode, ""), false));
+        if (mode == 0) { response += Grpc.Http2GrpcMessageFrame(1, "aabb", false); }
+        response += Grpc.Http2EncodeFrame(1, 5, 1, Grpc.HpackEncode(Grpc.GrpcTrailerHeaders(mode, ""), false));
     } else {
-        response += grpc.Http2GrpcMessageFrame(1, "aabb", true);
+        response += Grpc.Http2GrpcMessageFrame(1, "aabb", true);
     }
     Net.TcpSendHex(socket, response);
     // Wait for the caller to close after processing its response.
@@ -63,9 +63,9 @@ fn H2cLoopbackRejectsMissingTrailer() {
     var release: Channel<int> = Channel.Create(1);
     wang func UnaryFixture(address, complete, release, -1);
     var target = address.Receive();
-    var client = grpc.NewH2cClient(target);
-    var result = grpc.H2cUnaryCall(client, "/test.Echo/Get", target, "");
-    grpc.H2cClose(client);
+    var client = Grpc.NewH2cClient(target);
+    var result = Grpc.H2cUnaryCall(client, "/test.Echo/Get", target, "");
+    Grpc.H2cClose(client);
     release.Send(1);
     AssertEq(complete.Receive(), 1);
     Assert(!result.Ok);
@@ -79,9 +79,9 @@ fn H2cLoopbackAcceptsValidTrailersAndMessage() {
     var release: Channel<int> = Channel.Create(1);
     wang func UnaryFixture(address, complete, release, 0);
     var target = address.Receive();
-    var client = grpc.NewH2cClient(target);
-    var result = grpc.H2cUnaryCall(client, "/test.Echo/Get", target, "");
-    grpc.H2cClose(client);
+    var client = Grpc.NewH2cClient(target);
+    var result = Grpc.H2cUnaryCall(client, "/test.Echo/Get", target, "");
+    Grpc.H2cClose(client);
     release.Send(1);
     AssertEq(complete.Receive(), 1);
     Assert(result.Ok);

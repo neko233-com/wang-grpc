@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 script_root="$(cd "$(dirname "$0")/.." && pwd)"
 pin="${1:-}"
-bytes_pin=44e15f7b388dbb69010033fe22d0ef0464b548de
+bytes_pin=e5fda831df8bcdfb8f518cdf58fb2223ad042fce
 [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: $0 <reviewed gRPC full commit>"; exit 2; }
 : "${WANG_GATE_COMPILER:?set reviewed compiler absolute path}"
 [[ "$WANG_GATE_COMPILER" == /* && -x "$WANG_GATE_COMPILER" ]] || { echo "need absolute executable reviewed compiler" >&2; exit 2; }
@@ -41,26 +41,26 @@ name = "wang-grpc-https-gate"
 version = "0.1.0"
 entry = "Main.wang"
 [dependencies]
-grpc = { git = "https://github.com/neko233-com/wang-grpc", branch = "main" }
-adapter = { git_package = { origin = "https://github.com/neko233-com/wang-grpc", branch = "main", subdir = "https" } }
-bytes = { git = "https://github.com/neko233-com/wang-bytes", branch = "main" }
+Grpc = { git = "https://github.com/neko233-com/wang-grpc", branch = "main" }
+GrpcTls = { git_package = { origin = "https://github.com/neko233-com/wang-grpc", branch = "main", subdir = "https" } }
+ByteCodec = { git = "https://github.com/neko233-com/wang-bytes", branch = "main" }
 MANIFEST
 env -u WANG_TLS_STATIC_ARCHIVE -u WANG_TLS_UNWIND_ARCHIVE python3 -B - "$WANG_GATE_COMPILER" "$scratch/app" "$pin" "$bytes_pin" <<'PY'
 import os,signal,subprocess,sys,tomllib
 compiler,app,pin,bytes_pin=sys.argv[1:]
-p=subprocess.Popen([compiler,"get",app,"--install","adapter","--commit",pin,"--install","bytes","--commit",bytes_pin,"--reachable"],start_new_session=True)
+p=subprocess.Popen([compiler,"get",app,"--install","GrpcTls","--commit",pin,"--install","ByteCodec","--commit",bytes_pin,"--reachable"],start_new_session=True)
 try: code=p.wait(timeout=60)
 except subprocess.TimeoutExpired:
  os.killpg(p.pid,signal.SIGKILL);p.wait();raise SystemExit(124)
 if code:raise SystemExit(code)
 with open(app+"/wang.lock","rb") as f: lock=tomllib.load(f)
 rows={r["name"]:r for r in lock["packages"]}
-assert lock["version"]==3 and set(rows)=={"grpc","adapter","bytes"}
-assert all(rows[k]["commit"]==pin for k in ("grpc","adapter"))
-assert rows["bytes"]["commit"]==bytes_pin
-assert rows["adapter"]["subdir"]=="https"
-assert all(rows[k]["git"]=="https://github.com/neko233-com/wang-grpc" for k in ("grpc","adapter"))
-assert rows["bytes"]["git"]=="https://github.com/neko233-com/wang-bytes"
+assert lock["version"]==3 and set(rows)=={"Grpc","GrpcTls","ByteCodec"}
+assert all(rows[k]["commit"]==pin for k in ("Grpc","GrpcTls"))
+assert rows["ByteCodec"]["commit"]==bytes_pin
+assert rows["GrpcTls"]["subdir"]=="https"
+assert all(rows[k]["git"]=="https://github.com/neko233-com/wang-grpc" for k in ("Grpc","GrpcTls"))
+assert rows["ByteCodec"]["git"]=="https://github.com/neko233-com/wang-bytes"
 PY
 lock_hash="$(shasum -a256 "$scratch/app/wang.lock")"
 printf "exact v3 lock %s\n" "$lock_hash"

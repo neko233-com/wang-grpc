@@ -1,24 +1,24 @@
-import "../src/lib.wang" as grpc;
-import "../src/Hpack.wang" as hpack;
+import "../src/Lib.wang" as Grpc;
+import "../src/Hpack.wang" as Hpack;
 
 @Version("1")
 
 @Test
 fn frames_and_streams_roundtrip(){
-    AssertEq(grpc.EncodeFrame("", false), "0000000000");
-    AssertEq(grpc.EncodeFrame("0a03616263", false), "00000000050a03616263");
-    AssertEq(grpc.EncodeFrame("ff", true), "0100000001ff");
-    const f = grpc.DecodeFrame("00000000050a03616263", 0);
+    AssertEq(Grpc.EncodeFrame("", false), "0000000000");
+    AssertEq(Grpc.EncodeFrame("0a03616263", false), "00000000050a03616263");
+    AssertEq(Grpc.EncodeFrame("ff", true), "0100000001ff");
+    const f = Grpc.DecodeFrame("00000000050a03616263", 0);
     Assert(f.Ok); Assert(!f.Compressed); AssertEq(f.Payload, "0a03616263"); AssertEq(f.Next, 10);
-    const s = grpc.EncodeStream(["01", "0203", ""]);
-    const fs = grpc.DecodeStream(s);
+    const s = Grpc.EncodeStream(["01", "0203", ""]);
+    const fs = Grpc.DecodeStream(s);
     AssertEq(fs.Len(), 3);
     AssertEq(fs.Get(0).Payload, "01");
     AssertEq(fs.Get(1).Payload, "0203");
     AssertEq(fs.Get(2).Payload, "");
-    Assert(!grpc.DecodeFrame("0000000005aabb", 0).Ok);
-    Assert(!grpc.DecodeFrame("0200000000", 0).Ok);
-    const bad = grpc.DecodeStream("0000000002aabb0000000005aa");
+    Assert(!Grpc.DecodeFrame("0000000005aabb", 0).Ok);
+    Assert(!Grpc.DecodeFrame("0200000000", 0).Ok);
+    const bad = Grpc.DecodeStream("0000000002aabb0000000005aa");
     AssertEq(bad.Len(), 2);
     Assert(bad.Get(0).Ok);
     Assert(!bad.Get(1).Ok);
@@ -26,30 +26,30 @@ fn frames_and_streams_roundtrip(){
 
 @Test
 fn paths_status_and_retry_helpers(){
-    AssertEq(grpc.MethodPath("game.Battle", "Join"), "/game.Battle/Join");
-    AssertEq(grpc.StatusName(0), "OK");
-    AssertEq(grpc.StatusName(14), "UNAVAILABLE");
-    AssertEq(grpc.StatusName(99), "UNKNOWN");
-    AssertEq(grpc.StatusCode("not_found"), 5);
-    AssertEq(grpc.StatusCode("NOPE"), 2);
-    Assert(grpc.IsRetryable(14));
-    Assert(!grpc.IsRetryable(3));
-    AssertEq(grpc.HttpStatusForGrpc(0), 200);
-    AssertEq(grpc.HttpStatusForGrpc(16), 401);
-    AssertEq(grpc.HttpStatusForGrpc(14), 503);
+    AssertEq(Grpc.MethodPath("game.Battle", "Join"), "/game.Battle/Join");
+    AssertEq(Grpc.StatusName(0), "OK");
+    AssertEq(Grpc.StatusName(14), "UNAVAILABLE");
+    AssertEq(Grpc.StatusName(99), "UNKNOWN");
+    AssertEq(Grpc.StatusCode("not_found"), 5);
+    AssertEq(Grpc.StatusCode("NOPE"), 2);
+    Assert(Grpc.IsRetryable(14));
+    Assert(!Grpc.IsRetryable(3));
+    AssertEq(Grpc.HttpStatusForGrpc(0), 200);
+    AssertEq(Grpc.HttpStatusForGrpc(16), 401);
+    AssertEq(Grpc.HttpStatusForGrpc(14), 503);
 }
 
 
 @Test
 fn hpack_huffman_rfc7541_vector_and_roundtrip(){
-    AssertEq(hpack.HuffmanEncode("www.example.com"), "f1e3c2e5f23a6ba0ab90f4ff");
-    AssertEq(hpack.HuffmanDecode("f1e3c2e5f23a6ba0ab90f4ff"), "www.example.com");
-    AssertEq(hpack.HuffmanDecode(hpack.HuffmanEncode("application/grpc; charset=UTF-8")), "application/grpc; charset=UTF-8");
-    AssertEq(hpack.StaticName(1), ":authority");
-    AssertEq(hpack.StaticValue(2), "GET");
-    AssertEq(hpack.StaticFindExact(":status", "200"), 8);
-    AssertEq(hpack.StaticFindName("content-type"), 31);
-    const r = hpack.DecodeHeaders("828684410f7777772e6578616d706c652e636f6d");
+    AssertEq(Hpack.HuffmanEncode("www.example.com"), "f1e3c2e5f23a6ba0ab90f4ff");
+    AssertEq(Hpack.HuffmanDecode("f1e3c2e5f23a6ba0ab90f4ff"), "www.example.com");
+    AssertEq(Hpack.HuffmanDecode(Hpack.HuffmanEncode("application/grpc; charset=UTF-8")), "application/grpc; charset=UTF-8");
+    AssertEq(Hpack.StaticName(1), ":authority");
+    AssertEq(Hpack.StaticValue(2), "GET");
+    AssertEq(Hpack.StaticFindExact(":status", "200"), 8);
+    AssertEq(Hpack.StaticFindName("content-type"), 31);
+    const r = Hpack.DecodeHeaders("828684410f7777772e6578616d706c652e636f6d");
     Assert(r.Ok);
     AssertEq(r.Headers.Len(), 4);
     AssertEq(r.Headers.Get(0).Name, ":method");
@@ -60,7 +60,7 @@ fn hpack_huffman_rfc7541_vector_and_roundtrip(){
 @Test
 fn hpack_decodes_reference_dynamic_and_huffman_block(){
     const block: string = "8387448c62beb32fbbb918d054ce793f41882f91d35d055c87a75f8b1d75d0620d263d4c4d65644082497f864d833505b11f40899acac8b24d494f6a7f826f774086f2b12d424f4f84ee3a2d2f";
-    const r = hpack.DecodeHeaders(block);
+    const r = Hpack.DecodeHeaders(block);
     Assert(r.Ok);
     AssertEq(r.Headers.Len(), 8);
     AssertEq(r.Headers.Get(0).Name, ":method");
@@ -70,15 +70,15 @@ fn hpack_decodes_reference_dynamic_and_huffman_block(){
     AssertEq(r.Headers.Get(6).Name, "grpc-timeout");
     AssertEq(r.Headers.Get(7).Name, "x-custom");
     AssertEq(r.Headers.Get(7).Value, "value");
-    Assert(!hpack.DecodeHeaders("ff").Ok);
+    Assert(!Hpack.DecodeHeaders("ff").Ok);
 }
 
 @Test
 fn hpack_encoder_and_grpc_http2_frames_roundtrip(){
-    const hs: List<grpc.HpackHeader> = grpc.GrpcRequestHeaders("/demo.Echo/Say", "localhost:50051", 5000);
+    const hs: List<Grpc.HpackHeader> = Grpc.GrpcRequestHeaders("/demo.Echo/Say", "localhost:50051", 5000);
     AssertEq(hs.Len(), 7);
-    const enc: string = grpc.HpackEncode(hs, true);
-    const dec = grpc.HpackDecode(enc);
+    const enc: string = Grpc.HpackEncode(hs, true);
+    const dec = Grpc.HpackDecode(enc);
     Assert(dec.Ok);
     AssertEq(dec.Headers.Len(), 7);
     AssertEq(dec.Headers.Get(0).Name, ":method");
@@ -86,85 +86,85 @@ fn hpack_encoder_and_grpc_http2_frames_roundtrip(){
     AssertEq(dec.Headers.Get(5).Value, "trailers");
     AssertEq(dec.Headers.Get(6).Value, "5S");
 
-    const hfHex: string = grpc.Http2GrpcRequestHeadersFrame(1, "/demo.Echo/Say", "localhost:50051", 5000);
-    const hf = grpc.Http2DecodeFrame(hfHex, 0);
+    const hfHex: string = Grpc.Http2GrpcRequestHeadersFrame(1, "/demo.Echo/Say", "localhost:50051", 5000);
+    const hf = Grpc.Http2DecodeFrame(hfHex, 0);
     Assert(hf.Ok);
-    AssertEq(grpc.Http2FrameTypeName(hf.FrameType), "HEADERS");
+    AssertEq(Grpc.Http2FrameTypeName(hf.FrameType), "HEADERS");
     AssertEq(hf.Flags, 4);
     AssertEq(hf.StreamId, 1);
-    const hd = grpc.HpackDecode(hf.Payload);
+    const hd = Grpc.HpackDecode(hf.Payload);
     Assert(hd.Ok);
     AssertEq(hd.Headers.Len(), 7);
 
-    const dfHex: string = grpc.Http2GrpcMessageFrame(1, "deadbeef", true);
-    const df = grpc.Http2DecodeFrame(dfHex, 0);
+    const dfHex: string = Grpc.Http2GrpcMessageFrame(1, "deadbeef", true);
+    const df = Grpc.Http2DecodeFrame(dfHex, 0);
     Assert(df.Ok);
-    AssertEq(grpc.Http2FrameTypeName(df.FrameType), "DATA");
+    AssertEq(Grpc.Http2FrameTypeName(df.FrameType), "DATA");
     AssertEq(df.Flags, 1);
     AssertEq(df.StreamId, 1);
-    const gf = grpc.DecodeFrame(df.Payload, 0);
+    const gf = Grpc.DecodeFrame(df.Payload, 0);
     Assert(gf.Ok);
     AssertEq(gf.Payload, "deadbeef");
 
-    const settings: List<grpc.Http2Setting> = List.New();
-    settings.Push(new grpc.Http2Setting { Id: 3, Value: 100 });
-    settings.Push(new grpc.Http2Setting { Id: 4, Value: 65535 });
-    const sf: string = grpc.Http2SettingsFrame(settings, false);
-    const sdec = grpc.Http2DecodeFrame(sf, 0);
+    const settings: List<Grpc.Http2Setting> = List.New();
+    settings.Push(new Grpc.Http2Setting { Id: 3, Value: 100 });
+    settings.Push(new Grpc.Http2Setting { Id: 4, Value: 65535 });
+    const sf: string = Grpc.Http2SettingsFrame(settings, false);
+    const sdec = Grpc.Http2DecodeFrame(sf, 0);
     AssertEq(sdec.FrameType, 4);
-    const parsed = grpc.Http2ParseSettings(sdec.Payload);
+    const parsed = Grpc.Http2ParseSettings(sdec.Payload);
     AssertEq(parsed.Len(), 2);
     AssertEq(parsed.Get(1).Id, 4);
     AssertEq(parsed.Get(1).Value, 65535);
 
-    const multi: string = grpc.Http2PingFrame("0011223344556677", false) + grpc.Http2WindowUpdateFrame(1, 1024) + grpc.Http2RstStreamFrame(1, 8) + grpc.Http2GoAwayFrame(1, 0, "aa");
-    const frames = grpc.Http2DecodeStream(multi);
+    const multi: string = Grpc.Http2PingFrame("0011223344556677", false) + Grpc.Http2WindowUpdateFrame(1, 1024) + Grpc.Http2RstStreamFrame(1, 8) + Grpc.Http2GoAwayFrame(1, 0, "aa");
+    const frames = Grpc.Http2DecodeStream(multi);
     AssertEq(frames.Len(), 4);
     AssertEq(frames.Get(0).FrameType, 6);
     AssertEq(frames.Get(1).FrameType, 8);
     AssertEq(frames.Get(2).FrameType, 3);
     AssertEq(frames.Get(3).FrameType, 7);
-    AssertEq(grpc.Http2ClientPreface(), "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a");
-    const tr = grpc.GrpcTrailerHeaders(0, "ok");
+    AssertEq(Grpc.Http2ClientPreface(), "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a");
+    const tr = Grpc.GrpcTrailerHeaders(0, "ok");
     AssertEq(tr.Get(0).Name, "grpc-status");
     AssertEq(tr.Get(0).Value, "0");
 }
 
 @Test
 fn http2_connection_flow_control_state_machine(){
-    const c = grpc.NewHttp2Connection();
-    AssertEq(grpc.Http2OpenStream(c), 1);
-    AssertEq(grpc.Http2OpenStream(c), 3);
-    AssertEq(grpc.Http2AcceptPeerStream(c, 5), "");
-    AssertEq(grpc.Http2AcceptPeerStream(c, 5), "stream_id_not_monotonic");
-    AssertEq(grpc.Http2AcceptPeerStream(c, 4), "invalid_client_stream_id");
-    AssertEq(grpc.Http2ActiveStreamCount(c), 3);
+    const c = Grpc.NewHttp2Connection();
+    AssertEq(Grpc.Http2OpenStream(c), 1);
+    AssertEq(Grpc.Http2OpenStream(c), 3);
+    AssertEq(Grpc.Http2AcceptPeerStream(c, 5), "");
+    AssertEq(Grpc.Http2AcceptPeerStream(c, 5), "stream_id_not_monotonic");
+    AssertEq(Grpc.Http2AcceptPeerStream(c, 4), "invalid_client_stream_id");
+    AssertEq(Grpc.Http2ActiveStreamCount(c), 3);
     // Connection + stream windows are independent; frame size caps the grant.
-    AssertEq(grpc.Http2GrantSend(c, 1, 20000), 16384);
-    AssertEq(grpc.Http2GrantSend(c, 1, 20000), 16384);
-    AssertEq(grpc.Http2GrantSend(c, 1, 20000), 16384);
-    AssertEq(grpc.Http2GrantSend(c, 1, 20000), 16383);
-    AssertEq(grpc.Http2GrantSend(c, 1, 1), -4);
-    AssertEq(grpc.Http2GrantSend(c, 3, 1), -4);
-    AssertEq(grpc.Http2ApplyWindowUpdate(c, 0, 100), "");
-    AssertEq(grpc.Http2GrantSend(c, 1, 1), -3);
-    AssertEq(grpc.Http2ApplyWindowUpdate(c, 1, 0), "zero_window_increment");
-    AssertEq(grpc.Http2ApplyWindowUpdate(c, 1, 1000), "");
-    AssertEq(grpc.Http2GrantSend(c, 1, 2000), 100);
+    AssertEq(Grpc.Http2GrantSend(c, 1, 20000), 16384);
+    AssertEq(Grpc.Http2GrantSend(c, 1, 20000), 16384);
+    AssertEq(Grpc.Http2GrantSend(c, 1, 20000), 16384);
+    AssertEq(Grpc.Http2GrantSend(c, 1, 20000), 16383);
+    AssertEq(Grpc.Http2GrantSend(c, 1, 1), -4);
+    AssertEq(Grpc.Http2GrantSend(c, 3, 1), -4);
+    AssertEq(Grpc.Http2ApplyWindowUpdate(c, 0, 100), "");
+    AssertEq(Grpc.Http2GrantSend(c, 1, 1), -3);
+    AssertEq(Grpc.Http2ApplyWindowUpdate(c, 1, 0), "zero_window_increment");
+    AssertEq(Grpc.Http2ApplyWindowUpdate(c, 1, 1000), "");
+    AssertEq(Grpc.Http2GrantSend(c, 1, 2000), 100);
     // SETTINGS_INITIAL_WINDOW_SIZE delta adjusts all open streams only.
-    AssertEq(grpc.Http2CloseStream(c, 3), "");
-    AssertEq(grpc.Http2ApplyPeerInitialWindow(c, 65000), "");
-    AssertEq(grpc.Http2ActiveStreamCount(c), 2);
-    AssertEq(grpc.Http2ApplyWindowUpdate(c, 1, 500), "");
-    AssertEq(grpc.Http2SetPeerMaxFrameSize(c, 16383), "invalid_max_frame_size");
-    AssertEq(grpc.Http2SetPeerMaxFrameSize(c, 32768), "");
-    AssertEq(grpc.Http2ConsumeRecv(c, 1, 65535), "");
-    AssertEq(grpc.Http2ConsumeRecv(c, 1, 1), "connection_flow_control_violation");
-    AssertEq(grpc.Http2ReplenishRecv(c, 1, 100), "");
-    AssertEq(grpc.Http2ApplyWindowUpdate(c, 0, 1000), "");
-    AssertEq(grpc.Http2GrantSend(c, 1, 20000), 865);
-    AssertEq(grpc.Http2ResetStream(c, 3), "");
-    AssertEq(grpc.Http2StartGoAway(c, 5), "");
-    AssertEq(grpc.Http2OpenStream(c), -1);
-    AssertEq(grpc.Http2GrantSend(c, 1, 1), -4);
+    AssertEq(Grpc.Http2CloseStream(c, 3), "");
+    AssertEq(Grpc.Http2ApplyPeerInitialWindow(c, 65000), "");
+    AssertEq(Grpc.Http2ActiveStreamCount(c), 2);
+    AssertEq(Grpc.Http2ApplyWindowUpdate(c, 1, 500), "");
+    AssertEq(Grpc.Http2SetPeerMaxFrameSize(c, 16383), "invalid_max_frame_size");
+    AssertEq(Grpc.Http2SetPeerMaxFrameSize(c, 32768), "");
+    AssertEq(Grpc.Http2ConsumeRecv(c, 1, 65535), "");
+    AssertEq(Grpc.Http2ConsumeRecv(c, 1, 1), "connection_flow_control_violation");
+    AssertEq(Grpc.Http2ReplenishRecv(c, 1, 100), "");
+    AssertEq(Grpc.Http2ApplyWindowUpdate(c, 0, 1000), "");
+    AssertEq(Grpc.Http2GrantSend(c, 1, 20000), 865);
+    AssertEq(Grpc.Http2ResetStream(c, 3), "");
+    AssertEq(Grpc.Http2StartGoAway(c, 5), "");
+    AssertEq(Grpc.Http2OpenStream(c), -1);
+    AssertEq(Grpc.Http2GrantSend(c, 1, 1), -4);
 }

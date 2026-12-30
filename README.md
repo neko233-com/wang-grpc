@@ -190,3 +190,7 @@ adjacent deadline/unary/stream10/10 each VM/native. Optional native verified
 TLS adapter separate below when available.
 
 Optional [verified HTTPS child](https/README.md) uses compiler-owned exact native TLS1.3 h2 ALPN, independent certificate name/numeric dial/DER trust and private fixed-authority engine. Root explicit h2c remains separate; no fallback, replay, bearer/mTLS or full gRPC claim. Source preflight and actual stock0 exact cold installed independent synthetic TLS/H2 native20/20 passed, Git-only PATH and unchanged three-row lock, no external archive/compiler. AArch64 Kiri amd64 target guest; no real service or other target claim.
+
+## Canonical source / 规范源码
+
+Current primary Mac retirement compiler19f2689062bb CWANG=0. Root strict ownership clean and 27 total local protocol VM cases passed (19 initial, then affected Grpc6 and Resources2 after exact source/fixture correction); old case manifest entry rejected. Optional TLS strict exact fully local graph 8/261/37 ownership clean; ByteCodec lock 94fe4c30a81dac6bc4d8e22e3858f6cc3855a55abf1149d4724d519a9eeb36c3 from exact e5fda831df8bcdfb8f518cdf58fb2223ad042fce. No new native/TLS live peer claim. Use Grpc, ByteCodec, GrpcTls and exact `src/Lib.wang`; historical live/native receipts retain their original source/pins.

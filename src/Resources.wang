@@ -1,7 +1,7 @@
 // wang-grpc resource manifest validation and frame resource loader.
 
-import jsonwire;
-import "lib.wang" as grpc;
+import JsonWire;
+import "Lib.wang" as Grpc;
 
 pub class Validation {
     Ok: bool;
@@ -9,41 +9,41 @@ pub class Validation {
 }
 
 pub fn ManifestJson() -> string {
-    return r#"{"name":"wang-grpc","version":"0.5.0","kind":"second-party","entry":"src/lib.wang","capabilities":["framing","status","metadata","timeout","http2-framing","http2-settings","http2-flow-control-frames","hpack","hpack-huffman","hpack-dynamic-table","grpc-http2","h2c-transport"]}"#;
+    return r#"{"name":"wang-grpc","version":"0.5.0","kind":"second-party","entry":"src/Lib.wang","capabilities":["framing","status","metadata","timeout","http2-framing","http2-settings","http2-flow-control-frames","hpack","hpack-huffman","hpack-dynamic-table","grpc-http2","h2c-transport"]}"#;
 }
 
 // Manifest lookups are exact top-level token keys; no DOM number coercion
 // or arbitrary JSON-path lookup. Bounded scanner rejects decoded duplicates.
-fn ManifestValueIndex(scan: jsonwire.Scan,key: string) -> int32 {
+fn ManifestValueIndex(scan: JsonWire.Scan,key: string) -> int32 {
     var depth:int32=0;
     for i in 0..scan.tokens.Len() {
         const token=scan.tokens.Get(i);
         if (token.kind=="object_start" || token.kind=="array_start") { depth+=1; }
         else if (token.kind=="object_end" || token.kind=="array_end") { depth-=1; }
         else if (depth==1 && token.kind=="key") {
-            const decoded=jsonwire.decode_string_window(scan.data,token.start,token.end-token.start,65536,65536);
+            const decoded=JsonWire.decode_string_window(scan.data,token.start,token.end-token.start,65536,65536);
             if (decoded.ok && decoded.data.AsString()==key) { return i+2; }
         }
     }
     return -1;
 }
-fn ManifestString(scan: jsonwire.Scan,key: string) -> string {
+fn ManifestString(scan: JsonWire.Scan,key: string) -> string {
     const index=ManifestValueIndex(scan,key);
     if (index<0 || index>=scan.tokens.Len()) { return ""; }
     const token=scan.tokens.Get(index);
     if (token.kind!="string") { return ""; }
-    const decoded=jsonwire.decode_string_window(scan.data,token.start,token.end-token.start,65536,65536);
+    const decoded=JsonWire.decode_string_window(scan.data,token.start,token.end-token.start,65536,65536);
     if (!decoded.ok) { return ""; }
     return decoded.data.AsString();
 }
 pub fn ValidateManifest(text: string) -> Validation {
     const raw=text.AsBytes();
-    const scan=jsonwire.scan_unique_keys_window(raw,0,raw.Len(),65536,16,4096,256);
+    const scan=JsonWire.scan_unique_keys_window(raw,0,raw.Len(),65536,16,4096,256);
     if (!scan.ok) { return new Validation { Ok: false, Error: "invalid_json" }; }
     if (scan.tokens.Len()==0 || scan.tokens.Get(0).kind!="object_start") { return new Validation { Ok:false, Error:"not_object" }; }
     if (ManifestString(scan,"name") != "wang-grpc") { return new Validation { Ok: false, Error: "name_mismatch" }; }
     if (ManifestString(scan,"kind") != "second-party") { return new Validation { Ok: false, Error: "bad_kind" }; }
-    if (ManifestString(scan,"entry") != "src/lib.wang") { return new Validation { Ok: false, Error: "entry_mismatch" }; }
+    if (ManifestString(scan,"entry") != "src/Lib.wang") { return new Validation { Ok: false, Error: "entry_mismatch" }; }
     if (ManifestString(scan,"version") == "") { return new Validation { Ok: false, Error: "missing_version" }; }
     const capabilities=ManifestValueIndex(scan,"capabilities");
     if (capabilities<0 || capabilities>=scan.tokens.Len() || scan.tokens.Get(capabilities).kind!="array_start") { return new Validation { Ok: false, Error: "missing_capabilities" }; }
@@ -59,7 +59,7 @@ pub fn ValidateFrames(text: string) -> Validation {
         const line: string = lines.Get(i).Trim();
         if (line != "" && !line.StartsWith("#")) {
             seen += 1;
-            const frames = grpc.DecodeStream(line);
+            const frames = Grpc.DecodeStream(line);
             if (frames.Len() == 0) { return new Validation { Ok: false, Error: "empty_stream" }; }
             var j: int32 = 0;
             while (j < frames.Len()) {

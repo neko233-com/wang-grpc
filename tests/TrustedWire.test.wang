@@ -1,6 +1,6 @@
-import "../src/lib.wang" as grpc;
+import "../src/Lib.wang" as Grpc;
 
-class Wire implements grpc.TrustedH2Wire {
+class Wire implements Grpc.TrustedH2Wire {
     private data:bytes;
     private pos:int32;
     private writes:int32;
@@ -17,8 +17,8 @@ class Wire implements grpc.TrustedH2Wire {
         if(self.writes==0){Assert(hex.StartsWith("505249202a20485454502f322e300d0a0d0a534d0d0a0d0a"));}
         else if(self.writes==1){AssertEq(hex,"000000040100000000");}
         else if(self.writes==2){
-            const frame=grpc.Http2DecodeFrame(hex,0);Assert(frame.Ok&&frame.FrameType==1&&frame.StreamId==1);
-            const fields=grpc.HpackDecode(frame.Payload);Assert(fields.Ok);
+            const frame=Grpc.Http2DecodeFrame(hex,0);Assert(frame.Ok&&frame.FrameType==1&&frame.StreamId==1);
+            const fields=Grpc.HpackDecode(frame.Payload);Assert(fields.Ok);
             var scheme="";var authority="";var path="";
             for i in 0..fields.Headers.Len(){const field=fields.Headers.Get(i);if(field.Name==":scheme"){scheme=field.Value;}if(field.Name==":authority"){authority=field.Value;}if(field.Name==":path"){path=field.Value;}}
             AssertEq(scheme,"https");AssertEq(authority,"fixture.example:443");AssertEq(path,"/test.Echo/Get");
@@ -27,16 +27,16 @@ class Wire implements grpc.TrustedH2Wire {
     }
     fn Close(){self.closed=true;}
 }
-class Factory implements grpc.TrustedH2WireFactory {
-    fn Open(deadline:int64)->grpc.TrustedH2Wire{
-        const response=grpc.Http2SettingsFrame([],false)+grpc.Http2EncodeFrame(1,4,1,grpc.HpackEncode(grpc.GrpcResponseHeaders("application/grpc"),false))+grpc.Http2EncodeFrame(0,0,1,"0000000002aabb")+grpc.Http2EncodeFrame(1,5,1,grpc.HpackEncode(grpc.GrpcTrailerHeaders(0,""),false));
+class Factory implements Grpc.TrustedH2WireFactory {
+    fn Open(deadline:int64)->Grpc.TrustedH2Wire{
+        const response=Grpc.Http2SettingsFrame([],false)+Grpc.Http2EncodeFrame(1,4,1,Grpc.HpackEncode(Grpc.GrpcResponseHeaders("application/grpc"),false))+Grpc.Http2EncodeFrame(0,0,1,"0000000002aabb")+Grpc.Http2EncodeFrame(1,5,1,Grpc.HpackEncode(Grpc.GrpcTrailerHeaders(0,""),false));
         return new Wire{data:Crypto.HexDecodeBytes(response),pos:0,writes:0,closed:false};
     }
 }
 @Test
 fn FreshWireFixedAuthorityAndScheme(){
-    const factory:grpc.TrustedH2WireFactory=new Factory{};
-    const client=grpc.NewH2OnTrustedWire(factory,"fixture.example:443",1000,Time.NowUs()+1000000);
+    const factory:Grpc.TrustedH2WireFactory=new Factory{};
+    const client=Grpc.NewH2OnTrustedWire(factory,"fixture.example:443",1000,Time.NowUs()+1000000);
     Assert(client.Connected());
     const invalid=client.UnaryCall("/bad?target","");Assert(!invalid.Ok&&!invalid.UnknownOutcome&&client.Connected());
     const result=client.UnaryCall("/test.Echo/Get","");Assert(result.Ok&&!result.UnknownOutcome);AssertEq(result.MessageHex,"0000000002aabb");

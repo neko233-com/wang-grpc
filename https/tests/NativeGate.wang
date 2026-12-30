@@ -1,12 +1,12 @@
-import adapter;
-import fs;
+import GrpcTls;
+import FileSystem;
 
 fn main(){
     const args=Os.Args();AssertEq(args.Len(),3);
-    const mode=args[0];var dial=args[1];const ca=Crypto.HexDecodeBytes(fs.read_bytes(args[2]));
+    const mode=args[0];var dial=args[1];const ca=Crypto.HexDecodeBytes(FileSystem.read_bytes(args[2]));
     var name="localhost";if(mode=="wrong_name"){name="wrong.fixture";}if(mode=="invalid_endpoint"){dial="localhost:1";}
     var timeout:int32=1500;if(mode=="timeout"){timeout=200;}if(mode=="invalid_timeout"){timeout=0;}
-    const client=adapter.ConnectVerified(dial,name,ca,timeout);
+    const client=GrpcTls.ConnectVerified(dial,name,ca,timeout);
     if(mode=="wrong_ca"||mode=="wrong_name"||mode=="wrong_alpn"||mode=="no_alpn"||mode=="invalid_endpoint"||mode=="invalid_timeout"||mode=="bad_settings"){
         Assert(!client.Connected());Assert(client.Error()!="");
         const failed=client.UnaryCall("/fixture.Game/Get","00ff");Assert(!failed.Ok&&!failed.UnknownOutcome);

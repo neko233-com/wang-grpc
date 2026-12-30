@@ -1,8 +1,8 @@
 // wang-grpc — gRPC wire helpers over hex byte windows, built on wang-bytes.
 // Framing: [compressed:1][length:4 big-endian][payload].
 
-import bytes;
-import "Hpack.wang" as hpack;
+import ByteCodec;
+import "Hpack.wang" as Hpack;
 
 pub class Frame {
     Ok: bool;
@@ -16,7 +16,7 @@ pub fn EncodeFrame(payloadHex: string, compressed: bool) -> string {
     var flag: string = "00";
     if (compressed) { flag = "01"; }
     const n: int64 = payloadHex.Len() / 2;
-    return flag + bytes.WriteU32BE(n) + payloadHex;
+    return flag + ByteCodec.WriteU32BE(n) + payloadHex;
 }
 
 pub fn DecodeFrame(hex: string, bytePos: int32) -> Frame {
@@ -24,18 +24,18 @@ pub fn DecodeFrame(hex: string, bytePos: int32) -> Frame {
     if (hex.Len() % 2 != 0 || bytePos < 0 || bytePos > total - 5) {
         return new Frame { Ok: false, Error: "truncated_header", Compressed: false, Payload: "", Next: bytePos };
     }
-    if (!bytes.IsHex(bytes.SliceBytes(hex, bytePos as int64, 5))) { return new Frame { Ok: false, Error: "invalid_hex", Compressed: false, Payload: "", Next: bytePos }; }
-    var flag: int64 = bytes.ByteAt(hex, bytePos);
+    if (!ByteCodec.IsHex(ByteCodec.SliceBytes(hex, bytePos as int64, 5))) { return new Frame { Ok: false, Error: "invalid_hex", Compressed: false, Payload: "", Next: bytePos }; }
+    var flag: int64 = ByteCodec.ByteAt(hex, bytePos);
     if (flag != 0 && flag != 1) {
         return new Frame { Ok: false, Error: "invalid_compressed_flag", Compressed: false, Payload: "", Next: bytePos };
     }
-    var wireLen: int64 = bytes.ReadU32BE(hex, bytePos + 1);
+    var wireLen: int64 = ByteCodec.ReadU32BE(hex, bytePos + 1);
     if (wireLen > (total - bytePos - 5) as int64) {
         return new Frame { Ok: false, Error: "truncated_payload", Compressed: false, Payload: "", Next: bytePos };
     }
     var len = wireLen as int32;
-    var payload: string = bytes.SliceBytes(hex, (bytePos + 5) as int64, wireLen);
-    if (payload != "" && !bytes.IsHex(payload)) { return new Frame { Ok: false, Error: "invalid_hex", Compressed: false, Payload: "", Next: bytePos }; }
+    var payload: string = ByteCodec.SliceBytes(hex, (bytePos + 5) as int64, wireLen);
+    if (payload != "" && !ByteCodec.IsHex(payload)) { return new Frame { Ok: false, Error: "invalid_hex", Compressed: false, Payload: "", Next: bytePos }; }
     return new Frame { Ok: true, Error: "", Compressed: flag == 1, Payload: payload, Next: bytePos + 5 + len };
 }
 
@@ -197,7 +197,7 @@ pub fn Http2EncodeFrame(frameType: int32, flags: int32, streamId: int32, payload
     const s1: int64 = (sid / 65536) % 256;
     const s2: int64 = (sid / 256) % 256;
     const s3: int64 = sid % 256;
-    return bytes.HexByte(b0) + bytes.HexByte(b1) + bytes.HexByte(b2) + bytes.HexByte(frameType as int64) + bytes.HexByte(flags as int64) + bytes.HexByte(s0) + bytes.HexByte(s1) + bytes.HexByte(s2) + bytes.HexByte(s3) + payloadHex;
+    return ByteCodec.HexByte(b0) + ByteCodec.HexByte(b1) + ByteCodec.HexByte(b2) + ByteCodec.HexByte(frameType as int64) + ByteCodec.HexByte(flags as int64) + ByteCodec.HexByte(s0) + ByteCodec.HexByte(s1) + ByteCodec.HexByte(s2) + ByteCodec.HexByte(s3) + payloadHex;
 }
 
 pub fn Http2DecodeFrame(hex: string, bytePos: int32) -> Http2Frame {
@@ -205,14 +205,14 @@ pub fn Http2DecodeFrame(hex: string, bytePos: int32) -> Http2Frame {
     if (bytePos < 0 || bytePos + 9 > total) {
         return new Http2Frame { Ok: false, Error: "truncated_header", FrameType: 0, Flags: 0, StreamId: 0, Payload: "", Length: 0, Next: bytePos };
     }
-    const len: int32 = bytes.ByteAt(hex, bytePos as int64) as int32 * 65536 + bytes.ByteAt(hex, (bytePos + 1) as int64) as int32 * 256 + bytes.ByteAt(hex, (bytePos + 2) as int64) as int32;
-    const ft: int32 = bytes.ByteAt(hex, (bytePos + 3) as int64) as int32;
-    const fl: int32 = bytes.ByteAt(hex, (bytePos + 4) as int64) as int32;
-    const sid: int32 = (bytes.ByteAt(hex, (bytePos + 5) as int64) as int32 % 128) * 16777216 + bytes.ByteAt(hex, (bytePos + 6) as int64) as int32 * 65536 + bytes.ByteAt(hex, (bytePos + 7) as int64) as int32 * 256 + bytes.ByteAt(hex, (bytePos + 8) as int64) as int32;
+    const len: int32 = ByteCodec.ByteAt(hex, bytePos as int64) as int32 * 65536 + ByteCodec.ByteAt(hex, (bytePos + 1) as int64) as int32 * 256 + ByteCodec.ByteAt(hex, (bytePos + 2) as int64) as int32;
+    const ft: int32 = ByteCodec.ByteAt(hex, (bytePos + 3) as int64) as int32;
+    const fl: int32 = ByteCodec.ByteAt(hex, (bytePos + 4) as int64) as int32;
+    const sid: int32 = (ByteCodec.ByteAt(hex, (bytePos + 5) as int64) as int32 % 128) * 16777216 + ByteCodec.ByteAt(hex, (bytePos + 6) as int64) as int32 * 65536 + ByteCodec.ByteAt(hex, (bytePos + 7) as int64) as int32 * 256 + ByteCodec.ByteAt(hex, (bytePos + 8) as int64) as int32;
     if (bytePos + 9 + len > total) {
         return new Http2Frame { Ok: false, Error: "truncated_payload", FrameType: ft, Flags: fl, StreamId: sid, Payload: "", Length: len, Next: bytePos };
     }
-    const payload: string = bytes.SliceBytes(hex, (bytePos + 9) as int64, len as int64);
+    const payload: string = ByteCodec.SliceBytes(hex, (bytePos + 9) as int64, len as int64);
     return new Http2Frame { Ok: true, Error: "", FrameType: ft, Flags: fl, StreamId: sid, Payload: payload, Length: len, Next: bytePos + 9 + len };
 }
 
@@ -234,7 +234,7 @@ pub fn Http2SettingsPayload(settings: List<Http2Setting>) -> string {
     var i: int32 = 0;
     while (i < settings.Len()) {
         const s: Http2Setting = settings.Get(i);
-        out += bytes.WriteU16BE(s.Id as int64) + bytes.WriteU32BE(s.Value as int64);
+        out += ByteCodec.WriteU16BE(s.Id as int64) + ByteCodec.WriteU32BE(s.Value as int64);
         i += 1;
     }
     return out;
@@ -245,8 +245,8 @@ pub fn Http2ParseSettings(payloadHex: string) -> List<Http2Setting> {
     const total: int32 = (payloadHex.Len() / 2) as int32;
     var pos: int32 = 0;
     while (pos + 6 <= total) {
-        const id: int32 = bytes.ReadU16BE(payloadHex, pos as int64) as int32;
-        const v: int32 = bytes.ReadU32BE(payloadHex, (pos + 2) as int64) as int32;
+        const id: int32 = ByteCodec.ReadU16BE(payloadHex, pos as int64) as int32;
+        const v: int32 = ByteCodec.ReadU32BE(payloadHex, (pos + 2) as int64) as int32;
         out.Push(new Http2Setting { Id: id, Value: v });
         pos += 6;
     }
@@ -267,16 +267,16 @@ pub fn Http2PingFrame(opaqueHex: string, ack: bool) -> string {
 
 pub fn Http2WindowUpdateFrame(streamId: int32, increment: int32) -> string {
     const v: int64 = increment as int64 % 2147483648;
-    return Http2EncodeFrame(8, 0, streamId, bytes.WriteU32BE(v));
+    return Http2EncodeFrame(8, 0, streamId, ByteCodec.WriteU32BE(v));
 }
 
 pub fn Http2RstStreamFrame(streamId: int32, errorCode: int32) -> string {
-    return Http2EncodeFrame(3, 0, streamId, bytes.WriteU32BE(errorCode as int64));
+    return Http2EncodeFrame(3, 0, streamId, ByteCodec.WriteU32BE(errorCode as int64));
 }
 
 pub fn Http2GoAwayFrame(lastStreamId: int32, errorCode: int32, debugHex: string) -> string {
     const v: int64 = lastStreamId as int64 % 2147483648;
-    return Http2EncodeFrame(7, 0, 0, bytes.WriteU32BE(v) + bytes.WriteU32BE(errorCode as int64) + debugHex);
+    return Http2EncodeFrame(7, 0, 0, ByteCodec.WriteU32BE(v) + ByteCodec.WriteU32BE(errorCode as int64) + debugHex);
 }
 
 // gRPC request pseudo-headers + standard content-type/te/grpc-timeout headers.
@@ -311,22 +311,22 @@ pub fn GrpcTrailerHeaders(code: int64, message: string) -> List<HpackHeader> {
 }
 
 pub fn HpackEncode(headers: List<HpackHeader>, useHuffman: bool) -> string {
-    const hs: List<hpack.HpackHeader> = List.New();
+    const hs: List<Hpack.HpackHeader> = List.New();
     var i: int32 = 0;
     while (i < headers.Len()) {
         const h: HpackHeader = headers.Get(i);
-        hs.Push(new hpack.HpackHeader { Name: h.Name, Value: h.Value });
+        hs.Push(new Hpack.HpackHeader { Name: h.Name, Value: h.Value });
         i += 1;
     }
-    return hpack.EncodeHeaders(hs, useHuffman);
+    return Hpack.EncodeHeaders(hs, useHuffman);
 }
 
-pub fn HpackHuffmanDecodeChecked(hex:string,maxOutputBytes:int32) -> hpack.HuffmanText {
-    return hpack.HuffmanDecodeChecked(hex,maxOutputBytes);
+pub fn HpackHuffmanDecodeChecked(hex:string,maxOutputBytes:int32) -> Hpack.HuffmanText {
+    return Hpack.HuffmanDecodeChecked(hex,maxOutputBytes);
 }
 
 pub fn HpackDecode(hex: string) -> HpackResult {
-    const r = hpack.DecodeHeaders(hex);
+    const r = Hpack.DecodeHeaders(hex);
     const hs: List<HpackHeader> = List.New();
     var i: int32 = 0;
     while (i < r.Headers.Len()) {
@@ -350,23 +350,23 @@ pub fn Http2GrpcMessageFrame(streamId: int32, payloadHex: string, endStream: boo
     return Http2EncodeFrame(0, flags, streamId, EncodeFrame(payloadHex, false));
 }
 
-import "Connection.wang" as h2conn;
+import "Connection.wang" as H2Connection;
 
-pub fn NewHttp2Connection() -> h2conn.Connection { return h2conn.NewConnection(); }
-pub fn Http2OpenStream(c: h2conn.Connection) -> int32 { return h2conn.OpenStream(c); }
-pub fn Http2AcceptPeerStream(c: h2conn.Connection, streamId: int32) -> string { return h2conn.AcceptPeerStream(c, streamId); }
-pub fn Http2CloseStream(c: h2conn.Connection, streamId: int32) -> string { return h2conn.CloseStream(c, streamId); }
-pub fn Http2ResetStream(c: h2conn.Connection, streamId: int32) -> string { return h2conn.ResetStream(c, streamId); }
-pub fn Http2ApplyWindowUpdate(c: h2conn.Connection, streamId: int32, increment: int32) -> string { return h2conn.ApplyWindowUpdate(c, streamId, increment); }
-pub fn Http2ApplyPeerInitialWindow(c: h2conn.Connection, newSize: int32) -> string { return h2conn.ApplyPeerInitialWindow(c, newSize); }
-pub fn Http2SetPeerMaxFrameSize(c: h2conn.Connection, size: int32) -> string { return h2conn.SetPeerMaxFrameSize(c, size); }
-pub fn Http2GrantSend(c: h2conn.Connection, streamId: int32, wantBytes: int32) -> int32 { return h2conn.GrantSend(c, streamId, wantBytes); }
-pub fn Http2ConsumeRecv(c: h2conn.Connection, streamId: int32, bytesIn: int32) -> string { return h2conn.ConsumeRecv(c, streamId, bytesIn); }
-pub fn Http2ReplenishRecv(c: h2conn.Connection, streamId: int32, increment: int32) -> string { return h2conn.ReplenishRecv(c, streamId, increment); }
-pub fn Http2StartGoAway(c: h2conn.Connection, lastStreamId: int32) -> string { return h2conn.StartGoAway(c, lastStreamId); }
-pub fn Http2ActiveStreamCount(c: h2conn.Connection) -> int32 { return h2conn.ActiveStreamCount(c); }
+pub fn NewHttp2Connection() -> H2Connection.Connection { return H2Connection.NewConnection(); }
+pub fn Http2OpenStream(c: H2Connection.Connection) -> int32 { return H2Connection.OpenStream(c); }
+pub fn Http2AcceptPeerStream(c: H2Connection.Connection, streamId: int32) -> string { return H2Connection.AcceptPeerStream(c, streamId); }
+pub fn Http2CloseStream(c: H2Connection.Connection, streamId: int32) -> string { return H2Connection.CloseStream(c, streamId); }
+pub fn Http2ResetStream(c: H2Connection.Connection, streamId: int32) -> string { return H2Connection.ResetStream(c, streamId); }
+pub fn Http2ApplyWindowUpdate(c: H2Connection.Connection, streamId: int32, increment: int32) -> string { return H2Connection.ApplyWindowUpdate(c, streamId, increment); }
+pub fn Http2ApplyPeerInitialWindow(c: H2Connection.Connection, newSize: int32) -> string { return H2Connection.ApplyPeerInitialWindow(c, newSize); }
+pub fn Http2SetPeerMaxFrameSize(c: H2Connection.Connection, size: int32) -> string { return H2Connection.SetPeerMaxFrameSize(c, size); }
+pub fn Http2GrantSend(c: H2Connection.Connection, streamId: int32, wantBytes: int32) -> int32 { return H2Connection.GrantSend(c, streamId, wantBytes); }
+pub fn Http2ConsumeRecv(c: H2Connection.Connection, streamId: int32, bytesIn: int32) -> string { return H2Connection.ConsumeRecv(c, streamId, bytesIn); }
+pub fn Http2ReplenishRecv(c: H2Connection.Connection, streamId: int32, increment: int32) -> string { return H2Connection.ReplenishRecv(c, streamId, increment); }
+pub fn Http2StartGoAway(c: H2Connection.Connection, lastStreamId: int32) -> string { return H2Connection.StartGoAway(c, lastStreamId); }
+pub fn Http2ActiveStreamCount(c: H2Connection.Connection) -> int32 { return H2Connection.ActiveStreamCount(c); }
 
-import "Transport.wang" as h2transport;
+import "Transport.wang" as H2Transport;
 
 // Trusted caller-owned byte wire, not proof of TLS or remote identity.
 // Only an independently verified optional provider may claim verified HTTPS.
@@ -378,7 +378,7 @@ pub interface TrustedH2Wire {
     fn Close();
 }
 pub interface TrustedH2WireFactory { fn Open(deadline:int64)->TrustedH2Wire; }
-class RootWireBridge implements h2transport.Wire {
+class RootWireBridge implements H2Transport.Wire {
     private readonly wire:TrustedH2Wire;
     fn Ready()->bool{return self.wire.Ready();}
     fn ReadExact(count:int32,deadline:int64)->bytes{return self.wire.ReadExact(count,deadline);}
@@ -386,9 +386,9 @@ class RootWireBridge implements h2transport.Wire {
     fn Error()->string{return self.wire.Error();}
     fn Close(){self.wire.Close();}
 }
-class RootWireFactory implements h2transport.WireFactory {
+class RootWireFactory implements H2Transport.WireFactory {
     private readonly factory:TrustedH2WireFactory;
-    fn Open(deadline:int64)->h2transport.Wire{
+    fn Open(deadline:int64)->H2Transport.Wire{
         const wire=self.factory.Open(deadline);
         return new RootWireBridge{wire:wire};
     }
@@ -396,25 +396,25 @@ class RootWireFactory implements h2transport.WireFactory {
 // Operation-only framed H2 client on an externally supplied fresh wire.
 // This type deliberately does not certify remote identity or expose the wire.
 pub class TrustedH2Connection {
-    private readonly engine:h2transport.Transport;
+    private readonly engine:H2Transport.Transport;
     private readonly authority:string;
     pub fn Connected()->bool{return self.engine.Connected;}
     pub fn Error()->string{return self.engine.LastError;}
-    pub fn Close(){h2transport.Close(self.engine);}
-    pub fn UnaryCall(path:string,payloadHex:string)->h2transport.CallResult{return h2transport.UnaryCall(self.engine,path,self.authority,payloadHex);}
-    pub fn ServerStreamCollect(path:string,payloadHex:string,maxMessages:int32,maxMessageBytes:int32,maxEnvelopeBytes:int32)->h2transport.ServerStreamResult{
-        return h2transport.ServerStreamCollect(self.engine,path,self.authority,payloadHex,maxMessages,maxMessageBytes,maxEnvelopeBytes);
+    pub fn Close(){H2Transport.Close(self.engine);}
+    pub fn UnaryCall(path:string,payloadHex:string)->H2Transport.CallResult{return H2Transport.UnaryCall(self.engine,path,self.authority,payloadHex);}
+    pub fn ServerStreamCollect(path:string,payloadHex:string,maxMessages:int32,maxMessageBytes:int32,maxEnvelopeBytes:int32)->H2Transport.ServerStreamResult{
+        return H2Transport.ServerStreamCollect(self.engine,path,self.authority,payloadHex,maxMessages,maxMessageBytes,maxEnvelopeBytes);
     }
 }
 pub fn NewH2OnTrustedWire(factory:TrustedH2WireFactory,authority:string,timeoutMs:int32,deadline:int64)->TrustedH2Connection{
-    const bridge:h2transport.WireFactory=new RootWireFactory{factory:factory};
-    const engine=h2transport.NewTrustedWire(bridge,authority,timeoutMs,deadline);
+    const bridge:H2Transport.WireFactory=new RootWireFactory{factory:factory};
+    const engine=H2Transport.NewTrustedWire(bridge,authority,timeoutMs,deadline);
     return new TrustedH2Connection{engine:engine,authority:authority};
 }
 
 
-pub fn NewH2cClient(addr: string) -> h2transport.Transport { return h2transport.NewClient(addr); }
-pub fn NewH2cClientBounded(addr:string,timeoutMs:int32) -> h2transport.Transport { return h2transport.NewClientBounded(addr,timeoutMs); }
-pub fn H2cClose(t: h2transport.Transport) -> void { h2transport.Close(t); }
-pub fn H2cUnaryCall(t: h2transport.Transport, path: string, authority: string, payloadHex: string) -> h2transport.CallResult { return h2transport.UnaryCall(t, path, authority, payloadHex); }
-pub fn H2cServerStreamCollect(t:h2transport.Transport,path:string,authority:string,payloadHex:string,maxMessages:int32,maxMessageBytes:int32,maxEnvelopeBytes:int32) -> h2transport.ServerStreamResult { return h2transport.ServerStreamCollect(t,path,authority,payloadHex,maxMessages,maxMessageBytes,maxEnvelopeBytes); }
+pub fn NewH2cClient(addr: string) -> H2Transport.Transport { return H2Transport.NewClient(addr); }
+pub fn NewH2cClientBounded(addr:string,timeoutMs:int32) -> H2Transport.Transport { return H2Transport.NewClientBounded(addr,timeoutMs); }
+pub fn H2cClose(t: H2Transport.Transport) -> void { H2Transport.Close(t); }
+pub fn H2cUnaryCall(t: H2Transport.Transport, path: string, authority: string, payloadHex: string) -> H2Transport.CallResult { return H2Transport.UnaryCall(t, path, authority, payloadHex); }
+pub fn H2cServerStreamCollect(t:H2Transport.Transport,path:string,authority:string,payloadHex:string,maxMessages:int32,maxMessageBytes:int32,maxEnvelopeBytes:int32) -> H2Transport.ServerStreamResult { return H2Transport.ServerStreamCollect(t,path,authority,payloadHex,maxMessages,maxMessageBytes,maxEnvelopeBytes); }

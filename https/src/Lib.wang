@@ -1,9 +1,9 @@
 // Explicit optional stock native TLS1.3 + exact h2 ALPN, no h2c fallback.
-import grpc;
-import tlsraw;
+import Grpc;
+import TlsRaw;
 
 const Window:int32=16384;
-class H2TlsWire implements grpc.TrustedH2Wire{
+class H2TlsWire implements Grpc.TrustedH2Wire{
     private socket:int64;private config:int64;private session:int64;private verified:bool;
     private readonly input:bytes;private readonly output:bytes;private readonly poll:bytes;
     private start:int32;private end:int32;private deadline:int64;private error:string;
@@ -14,7 +14,7 @@ class H2TlsWire implements grpc.TrustedH2Wire{
         self.error="timeout";return false;
     }
     fn SetDeadline(deadline:int64)->bool{
-        if(!tlsraw.ValidDeadline(Time.NowUs(),deadline,deadline)){self.error="invalid_deadline";return false;}
+        if(!TlsRaw.ValidDeadline(Time.NowUs(),deadline,deadline)){self.error="invalid_deadline";return false;}
         self.deadline=deadline;return true;
     }
     fn Wait(interest:int32)->bool{
@@ -108,10 +108,10 @@ class H2TlsWire implements grpc.TrustedH2Wire{
 fn FailedWire(reason:string)->H2TlsWire{
     return new H2TlsWire{socket:-1,config:-1,session:-1,verified:false,input:Bytes.New(0),output:Bytes.New(0),poll:Bytes.New(0),start:0,end:0,deadline:0,error:reason};
 }
-class Factory implements grpc.TrustedH2WireFactory{
+class Factory implements Grpc.TrustedH2WireFactory{
     private readonly dial:string;private readonly name:string;private readonly ca:bytes;
-    fn Open(deadline:int64)->grpc.TrustedH2Wire{
-        if(!tlsraw.ValidEndpoint(self.dial)||!tlsraw.ValidName(self.name)||self.ca.Len()<1||self.ca.Len()>16384||!tlsraw.ValidDeadline(Time.NowUs(),deadline,deadline)){return FailedWire("invalid_tls_options");}
+    fn Open(deadline:int64)->Grpc.TrustedH2Wire{
+        if(!TlsRaw.ValidEndpoint(self.dial)||!TlsRaw.ValidName(self.name)||self.ca.Len()<1||self.ca.Len()>16384||!TlsRaw.ValidDeadline(Time.NowUs(),deadline,deadline)){return FailedWire("invalid_tls_options");}
         const config=Net.TlsH2ClientConfig(self.ca);if(config<=0){return FailedWire("invalid_tls_trust");}
         const remaining=deadline-Time.NowUs();if(remaining<=0){Net.TlsCloseConfig(config);return FailedWire("timeout");}
         const socket=Net.TryTcpOpen(self.dial,((remaining+999)/1000) as int32);
@@ -133,7 +133,7 @@ pub class StreamResult{
     Ok:bool;UnknownOutcome:bool;Error:string;GrpcStatus:int32;GrpcMessage:string;HttpStatus:string;Messages:List<bytes>;
 }
 pub class Client{
-    private readonly engine:grpc.TrustedH2Connection;
+    private readonly engine:Grpc.TrustedH2Connection;
     pub fn Connected()->bool{return self.engine.Connected();}
     pub fn Error()->string{return self.engine.Error();}
     pub fn Close(){self.engine.Close();}
@@ -150,11 +150,11 @@ pub class Client{
 // is derived solely from the admitted identity and canonical dial port.
 pub fn ConnectVerified(dial:string,trustedName:string,caDer:bytes,timeoutMs:int32)->Client{
     var authority="";var ca=Bytes.New(0);
-    if(tlsraw.ValidEndpoint(dial)&&tlsraw.ValidName(trustedName)&&caDer.Len()>=1&&caDer.Len()<=16384&&timeoutMs>=1&&timeoutMs<=60000){
+    if(TlsRaw.ValidEndpoint(dial)&&TlsRaw.ValidName(trustedName)&&caDer.Len()>=1&&caDer.Len()<=16384&&timeoutMs>=1&&timeoutMs<=60000){
         const colon=dial.IndexOf(":");authority=trustedName+":"+dial.Substr(colon+1,dial.Len()-colon-1);
         ca=caDer.Slice(0,caDer.Len());
     }
-    const factory:grpc.TrustedH2WireFactory=new Factory{dial:dial,name:trustedName,ca:ca};
-    const engine=grpc.NewH2OnTrustedWire(factory,authority,timeoutMs,Time.NowUs()+(timeoutMs as int64)*1000);
+    const factory:Grpc.TrustedH2WireFactory=new Factory{dial:dial,name:trustedName,ca:ca};
+    const engine=Grpc.NewH2OnTrustedWire(factory,authority,timeoutMs,Time.NowUs()+(timeoutMs as int64)*1000);
     return new Client{engine:engine};
 }

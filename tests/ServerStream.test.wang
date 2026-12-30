@@ -1,32 +1,32 @@
-import "../src/Transport.wang" as transport;
+import "../src/Transport.wang" as Transport;
 
 @Test
 fn CollectedStreamExactBinaryAndNoPartialError() {
     const wire="000000000200ff0000000003e88cb60000000000";
-    const result=transport.ValidateServerStreamResponse("200","0","",wire,true,3,4,64);
+    const result=Transport.ValidateServerStreamResponse("200","0","",wire,true,3,4,64);
     Assert(result.Ok); AssertEq(result.Messages.Len(),3);
     AssertEq(Crypto.HexEncode(result.Messages.Get(0)),"00ff");
     AssertEq(Crypto.HexEncode(result.Messages.Get(1)),"e88cb6");
     AssertEq(result.Messages.Get(2).Len(),0);
-    const empty=transport.ValidateServerStreamResponse("200","0","","",true,3,4,64);
+    const empty=Transport.ValidateServerStreamResponse("200","0","","",true,3,4,64);
     Assert(empty.Ok); AssertEq(empty.Messages.Len(),0);
-    const remote=transport.ValidateServerStreamResponse("200","7","denied",wire,true,3,4,64);
+    const remote=Transport.ValidateServerStreamResponse("200","7","denied",wire,true,3,4,64);
     Assert(!remote.Ok && !remote.UnknownOutcome); AssertEq(remote.Error,"grpc_error"); AssertEq(remote.GrpcStatus,7); AssertEq(remote.Messages.Len(),0);
-    const bad=transport.ValidateServerStreamResponse("200","7","denied",wire+"0000000002ff",true,4,4,64);
+    const bad=Transport.ValidateServerStreamResponse("200","7","denied",wire+"0000000002ff",true,4,4,64);
     Assert(!bad.Ok); AssertEq(bad.Messages.Len(),0); AssertEq(bad.Error,"invalid_stream_message_length");
 }
 
 @Test
 fn CollectedStreamRejectsLimitsAndMalformedEnvelopes() {
     const wire="000000000200ff0000000000";
-    AssertEq(transport.ValidateServerStreamResponse("200","0","",wire,true,1,4,64).Error,"message_count_limit");
-    AssertEq(transport.ValidateServerStreamResponse("200","0","",wire,true,3,1,64).Error,"message_size_limit");
-    AssertEq(transport.ValidateServerStreamResponse("200","0","",wire,true,3,4,11).Error,"invalid_stream_message");
-    AssertEq(transport.ValidateServerStreamResponse("200","0","","00ffffffff",true,3,4,64).Error,"message_size_limit");
-    AssertEq(transport.ValidateServerStreamResponse("200","0","","0100000000",true,3,4,64).Error,"unsupported_compression");
-    AssertEq(transport.ValidateServerStreamResponse("200","0","","0000000001zz",true,3,4,64).Error,"invalid_stream_message");
-    AssertEq(transport.ValidateServerStreamResponse("200","0","","000000000",true,3,4,64).Error,"invalid_stream_message");
-    AssertEq(transport.ValidateServerStreamResponse("200","0","",wire,false,3,4,64).Error,"missing_end_stream");
-    AssertEq(transport.ValidateServerStreamResponse("200","","",wire,true,3,4,64).Error,"missing_grpc_status");
-    AssertEq(transport.ValidateServerStreamResponse("200","0","",wire,true,129,4,64).Error,"invalid_response_limits");
+    AssertEq(Transport.ValidateServerStreamResponse("200","0","",wire,true,1,4,64).Error,"message_count_limit");
+    AssertEq(Transport.ValidateServerStreamResponse("200","0","",wire,true,3,1,64).Error,"message_size_limit");
+    AssertEq(Transport.ValidateServerStreamResponse("200","0","",wire,true,3,4,11).Error,"invalid_stream_message");
+    AssertEq(Transport.ValidateServerStreamResponse("200","0","","00ffffffff",true,3,4,64).Error,"message_size_limit");
+    AssertEq(Transport.ValidateServerStreamResponse("200","0","","0100000000",true,3,4,64).Error,"unsupported_compression");
+    AssertEq(Transport.ValidateServerStreamResponse("200","0","","0000000001zz",true,3,4,64).Error,"invalid_stream_message");
+    AssertEq(Transport.ValidateServerStreamResponse("200","0","","000000000",true,3,4,64).Error,"invalid_stream_message");
+    AssertEq(Transport.ValidateServerStreamResponse("200","0","",wire,false,3,4,64).Error,"missing_end_stream");
+    AssertEq(Transport.ValidateServerStreamResponse("200","","",wire,true,3,4,64).Error,"missing_grpc_status");
+    AssertEq(Transport.ValidateServerStreamResponse("200","0","",wire,true,129,4,64).Error,"invalid_response_limits");
 }

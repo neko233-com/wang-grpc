@@ -70,3 +70,5 @@ invalid endpoint/timeout before dial. No automatic replay or reconnect.
 Server-auth only; no real gRPC service, bearer/mTLS, arbitrary streaming,
 multiplex, VM/WBC TLS, other targets or physical x64 performance. Own
 scratch/container removed.
+
+Current canonical source migration with strict retirement compiler19f2689 CWANG=0: Root strict ownership clean and 27 total local protocol VM cases passed (19 initial, then affected Grpc6 and Resources2 after exact source/fixture correction); old case manifest entry rejected. Optional TLS strict exact fully local graph 8/261/37 ownership clean; ByteCodec lock 94fe4c30a81dac6bc4d8e22e3858f6cc3855a55abf1149d4724d519a9eeb36c3 from exact e5fda831df8bcdfb8f518cdf58fb2223ad042fce. No new native/TLS live peer claim. Historical earlier dependency pins are evidence only; review current exact source and lock.

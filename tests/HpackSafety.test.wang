@@ -1,48 +1,48 @@
-import "../src/lib.wang" as grpc;
-import "../src/Hpack.wang" as hpack;
+import "../src/Lib.wang" as Grpc;
+import "../src/Hpack.wang" as Hpack;
 
 @Test
 fn CheckedHuffmanRejectsEosPaddingAndOutputOverflow() {
-    const valid=grpc.HpackHuffmanDecodeChecked("f1e3c2e5f23a6ba0ab90f4ff",64);
+    const valid=Grpc.HpackHuffmanDecodeChecked("f1e3c2e5f23a6ba0ab90f4ff",64);
     Assert(valid.Ok);
     AssertEq(valid.Value,"www.example.com");
-    AssertEq(grpc.HpackHuffmanDecodeChecked("ffffffff",64).Error,"huffman_eos");
-    AssertEq(grpc.HpackHuffmanDecodeChecked("1e",64).Error,"invalid_huffman_padding");
-    AssertEq(grpc.HpackHuffmanDecodeChecked("ff",64).Error,"invalid_huffman_padding");
-    AssertEq(grpc.HpackHuffmanDecodeChecked("1f",0).Error,"huffman_output_limit");
-    Assert(!grpc.HpackHuffmanDecodeChecked("zz",64).Ok);
-    Assert(!grpc.HpackHuffmanDecodeChecked("f",64).Ok);
-    Assert(grpc.HpackHuffmanDecodeChecked("",0).Ok);
+    AssertEq(Grpc.HpackHuffmanDecodeChecked("ffffffff",64).Error,"huffman_eos");
+    AssertEq(Grpc.HpackHuffmanDecodeChecked("1e",64).Error,"invalid_huffman_padding");
+    AssertEq(Grpc.HpackHuffmanDecodeChecked("ff",64).Error,"invalid_huffman_padding");
+    AssertEq(Grpc.HpackHuffmanDecodeChecked("1f",0).Error,"huffman_output_limit");
+    Assert(!Grpc.HpackHuffmanDecodeChecked("zz",64).Ok);
+    Assert(!Grpc.HpackHuffmanDecodeChecked("f",64).Ok);
+    Assert(Grpc.HpackHuffmanDecodeChecked("",0).Ok);
 }
 
 @Test
 fn MalformedPrefixTruncationAndNamesReturnNoPartialHeaders() {
     for bad in ["88ff","88ff80808080808000","88ff8000","88000161","8800016103ff","88be","880f2f00","8800014100","88000161010a","8800016101ff"] {
-        const result=grpc.HpackDecode(bad);
+        const result=Grpc.HpackDecode(bad);
         Assert(!result.Ok);
         AssertEq(result.Headers.Len(),0);
     }
     // A legal header value equal to the old internal sentinel is real data.
-    const list: List<grpc.HpackHeader> = List.New();
-    list.Push(new grpc.HpackHeader { Name:"x",Value:"__ERR__" });
-    const result=grpc.HpackDecode(grpc.HpackEncode(list,false));
+    const list: List<Grpc.HpackHeader> = List.New();
+    list.Push(new Grpc.HpackHeader { Name:"x",Value:"__ERR__" });
+    const result=Grpc.HpackDecode(Grpc.HpackEncode(list,false));
     Assert(result.Ok);
     AssertEq(result.Headers.Get(0).Value,"__ERR__");
     // Failed block cannot leave table entries available to a next call.
-    Assert(!grpc.HpackDecode("4001610162ff").Ok);
-    Assert(!grpc.HpackDecode("be").Ok);
+    Assert(!Grpc.HpackDecode("4001610162ff").Ok);
+    Assert(!Grpc.HpackDecode("be").Ok);
 }
 
 @Test
 fn SizeUpdatesAndHeaderBudgetsAreBounded() {
-    Assert(grpc.HpackDecode("203f6182").Ok);
-    AssertEq(grpc.HpackDecode("8220").Error,"invalid_table_update_order");
-    AssertEq(grpc.HpackDecode("3fe21f").Error,"invalid_table_size");
-    AssertEq(grpc.HpackDecode("3f6120").Error,"invalid_table_size");
-    AssertEq(grpc.HpackDecode("202020").Error,"invalid_table_update_order");
+    Assert(Grpc.HpackDecode("203f6182").Ok);
+    AssertEq(Grpc.HpackDecode("8220").Error,"invalid_table_update_order");
+    AssertEq(Grpc.HpackDecode("3fe21f").Error,"invalid_table_size");
+    AssertEq(Grpc.HpackDecode("3f6120").Error,"invalid_table_size");
+    AssertEq(Grpc.HpackDecode("202020").Error,"invalid_table_update_order");
     var many="";
     for i in 0..257 { many+="82"; }
-    const count=grpc.HpackDecode(many);
+    const count=Grpc.HpackDecode(many);
     AssertEq(count.Error,"header_count_limit");
     AssertEq(count.Headers.Len(),0);
     // Two raw 32,750-byte values fit encoded limit, but RFC list accounting
@@ -50,10 +50,10 @@ fn SizeUpdatesAndHeaderBudgetsAreBounded() {
     const data=Bytes.New(32750);
     for i in 0..data.Len() { data[i]=97; }
     const single="0001617feffe01"+Crypto.HexEncode(data);
-    const large=grpc.HpackDecode(single+single);
+    const large=Grpc.HpackDecode(single+single);
     AssertEq(large.Error,"header_list_limit");
     AssertEq(large.Headers.Len(),0);
-    AssertEq(grpc.HpackDecode(Crypto.HexEncode(Bytes.New(65537))).Error,"invalid_header_block");
+    AssertEq(Grpc.HpackDecode(Crypto.HexEncode(Bytes.New(65537))).Error,"invalid_header_block");
 }
 
 fn MalformedHpackPeer(address:Channel<string>,done:Channel<int>) {
@@ -71,7 +71,7 @@ fn MalformedHpackPeer(address:Channel<string>,done:Channel<int>) {
         const part=Net.TcpRecvHex(socket,(66-preface.Len())/2);
         if (part=="") { break; } preface+=part;
     }
-    Net.TcpSendHex(socket,grpc.Http2SettingsFrame([],false));
+    Net.TcpSendHex(socket,Grpc.Http2SettingsFrame([],false));
     var input="";
     var pos:int32=0;
     var sawData=false;
@@ -80,7 +80,7 @@ fn MalformedHpackPeer(address:Channel<string>,done:Channel<int>) {
         if (part=="") { break; }
         input+=part;
         while (pos<input.Len()/2) {
-            const frame=grpc.Http2DecodeFrame(input,pos);
+            const frame=Grpc.Http2DecodeFrame(input,pos);
             if (!frame.Ok) { break; }
             pos=frame.Next;
             if (frame.FrameType==0 && frame.StreamId==1) { sawData=true; break; }
@@ -88,7 +88,7 @@ fn MalformedHpackPeer(address:Channel<string>,done:Channel<int>) {
     }
     if (!sawData) { Net.Close(socket); Net.Close(listener); done.Send(0); return; }
     // Valid indexed :status followed by truncated indexed field.
-    Net.TcpSendHex(socket,grpc.Http2EncodeFrame(1,4,1,"88ff"));
+    Net.TcpSendHex(socket,Grpc.Http2EncodeFrame(1,4,1,"88ff"));
     // Wait for client abort/EOF, so the response is not lost to a fixture RST.
     Net.TcpRecvHex(socket,1);
     Net.Close(socket); Net.Close(listener); done.Send(1);
@@ -99,9 +99,9 @@ fn LocalH2cInvalidHpackClosesWithoutPartialResponse() {
     const done:Channel<int> = Channel.Create(1);
     wang func MalformedHpackPeer(address,done);
     const target=address.Receive();
-    const client=grpc.NewH2cClient(target);
-    const result=grpc.H2cUnaryCall(client,"/test.Echo/Get",target,"");
-    grpc.H2cClose(client);
+    const client=Grpc.NewH2cClient(target);
+    const result=Grpc.H2cUnaryCall(client,"/test.Echo/Get",target,"");
+    Grpc.H2cClose(client);
     AssertEq(done.Receive(),1);
     Assert(!result.Ok);
     AssertEq(result.Error,"invalid_hpack");

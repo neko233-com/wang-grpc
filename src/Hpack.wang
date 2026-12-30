@@ -1,8 +1,8 @@
 // HPACK (RFC 7541) static table, Huffman codec and header block encoder/decoder.
 // Pure Wang implementation over hex byte windows.
 
-import bytes;
-import utf8;
+import ByteCodec;
+import Utf8;
 
 pub class HpackHeader {
     Name: string;
@@ -183,7 +183,7 @@ pub fn StaticFindName(name: string) -> int32 {
 fn BytesHex(bs: bytes) -> string {
     var out: string = "";
     var i: int32 = 0;
-    while (i < bs.Len()) { out += bytes.HexByte(bs[i] as int64); i += 1; }
+    while (i < bs.Len()) { out += ByteCodec.HexByte(bs[i] as int64); i += 1; }
     return out;
 }
 
@@ -212,7 +212,7 @@ pub fn HuffmanEncode(text: string) -> string {
             cur = cur * 2 + bit;
             nbits += 1;
             if (nbits == 8) {
-                out += bytes.HexByte(cur);
+                out += ByteCodec.HexByte(cur);
                 cur = 0;
                 nbits = 0;
             }
@@ -222,7 +222,7 @@ pub fn HuffmanEncode(text: string) -> string {
     }
     if (nbits > 0) {
         while (nbits < 8) { cur = cur * 2 + 1; nbits += 1; }
-        out += bytes.HexByte(cur);
+        out += ByteCodec.HexByte(cur);
     }
     return out;
 }
@@ -302,7 +302,7 @@ fn DecodeHuffman(encoded:bytes, trie:List<HuffmanNode>, maxOutput:int32) -> Huff
     }
     if (index!=0 && (pending>7 || !onlyOnes)) { return HuffmanFailure("invalid_huffman_padding"); }
     const result=data.Slice(0,written);
-    if (!utf8.valid(result)) { return HuffmanFailure("invalid_huffman_utf8"); }
+    if (!Utf8.valid(result)) { return HuffmanFailure("invalid_huffman_utf8"); }
     return new HuffmanText { Ok:true, Error:"", Value:result.AsString() };
 }
 // Hex admission is a linear ASCII byte scan before one owned byte decode.
@@ -329,14 +329,14 @@ pub fn HuffmanDecode(hex: string) -> string {
 
 fn EncodeInt(value: int64, prefixBits: int32, firstMask: int64) -> string {
     const limit: int64 = Pow2(prefixBits) - 1;
-    if (value < limit) { return bytes.HexByte(firstMask + value); }
-    var out: string = bytes.HexByte(firstMask + limit);
+    if (value < limit) { return ByteCodec.HexByte(firstMask + value); }
+    var out: string = ByteCodec.HexByte(firstMask + limit);
     var v: int64 = value - limit;
     while (v >= 128) {
-        out += bytes.HexByte(128 + (v % 128));
+        out += ByteCodec.HexByte(128 + (v % 128));
         v = v / 128;
     }
-    out += bytes.HexByte(v);
+    out += ByteCodec.HexByte(v);
     return out;
 }
 
@@ -398,7 +398,7 @@ fn DecodeStringAt(encoded:bytes,pos:int32,trie:List<HuffmanNode>) -> StringRead 
         if (!decoded.Ok) { return StringFailure(); }
         return new StringRead { Ok:true, Value:decoded.Value, Tail:next };
     }
-    if (!utf8.valid(data)) { return StringFailure(); }
+    if (!Utf8.valid(data)) { return StringFailure(); }
     return new StringRead { Ok:true, Value:data.AsString(), Tail:next };
 }
 
