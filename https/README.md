@@ -72,3 +72,7 @@ multiplex, VM/WBC TLS, other targets or physical x64 performance. Own
 scratch/container removed.
 
 Current canonical source migration with strict retirement compiler19f2689 CWANG=0: Root strict ownership clean and 27 total local protocol VM cases passed (19 initial, then affected Grpc6 and Resources2 after exact source/fixture correction); old case manifest entry rejected. Optional TLS strict exact fully local graph 8/261/37 ownership clean; ByteCodec lock 94fe4c30a81dac6bc4d8e22e3858f6cc3855a55abf1149d4724d519a9eeb36c3 from exact e5fda831df8bcdfb8f518cdf58fb2223ad042fce. No new native/TLS live peer claim. Historical earlier dependency pins are evidence only; review current exact source and lock.
+
+## Exact canonical installed source receipt
+
+Exact current source b683ff523ecc9e17b8f255c877e67de019bf3a5e and ByteCodec e5fda831df8bcdfb8f518cdf58fb2223ad042fce three-row v3 lock b556a807750cc184278c1e0b695a38699a251d90ab8050c2bd7140271b7b5cac strict retirement19f2689 9/262/37 ownership clean, lock unchanged, Git-only PATH/network denied after acquisition. No new live TLS/native claim.
